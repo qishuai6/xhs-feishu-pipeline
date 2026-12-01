@@ -105,7 +105,7 @@ def main():
     ap.add_argument("--browser", default="ego", choices=["ego", "chrome"],
                     help="发布用哪个浏览器：ego=ego lite（默认，人机共用登录态）；chrome=系统 Chrome+独立 .profile（旧方式）")
     ap.add_argument("--platform", default="xhs", choices=["xhs", "wechat"],
-                    help="发布到哪个平台：xhs=小红书（默认）；wechat=微信公众号贴图（填好+存草稿）")
+                    help="发布到哪个平台：xhs=小红书（默认）；wechat=微信公众号（文章贴图）")
     ap.add_argument("--schedule", nargs="?", const="auto", default=None, metavar="时间",
                     help="定时发布，如 \"2026-11-05 19:31\"；不带值=当天 19:31（已过则顺延到次日）")
     args = ap.parse_args()
@@ -177,6 +177,17 @@ def main():
     if not args.draft and not args.dry_run and not args.schedule:
         print("\n（未加 --draft，到此为止，不碰账号）")
         return
+
+    # 合规门禁（2026-12-01）：发布前强制本地词库扫描，block 拒发
+    import subprocess as _sp
+    rs = _sp.run([PY, str(BASE / "publish" / "risk_scan.py"), "--dir", str(note_dir)],
+                 text=True, capture_output=True)
+    print(rs.stdout.strip())
+    if rs.returncode == 2:
+        sys.exit("✗ 合规扫描拦截（存在必改词），修改 note.json/long.md 后重试。"
+                 "词库在 publish/risk_words/，可按需增删。")
+    if rs.returncode == 1:
+        print("ℹ️ 有 warn 级命中，已继续（自动流程不因评估级词拦截）；报告见 publish/logs/risk-scan-*.json")
 
     if not body:
         sys.exit("✗ note.json 里没有 body（小红书正文），无法填草稿")
