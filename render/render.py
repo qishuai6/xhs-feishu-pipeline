@@ -67,14 +67,15 @@ STYLES = {
         "tbl_head": "rgba(237,235,230,0.10)",
     },
     # 深色卡片风：整篇统一一个深色底，颜色在笔记之间轮换（001 蓝→002 绿→003 红→004 黑）
+    # 2026-12-04 用户要求：全部无衬线体，标题粗体重感、正文 regular
     "card": {
         "bg": "#2B3D6E",
         "fg": "#F0ECDF", "muted": "rgba(240,236,223,0.62)",
         "line": "rgba(240,236,223,0.26)",
         "accent": "#F0ECDF", "hl": "rgba(240,236,223,0.22)",
-        "font": "'Songti SC','Noto Serif SC','STSong',serif",
-        "title_font": "'Songti SC','Noto Serif SC','STSong',serif",
-        "fs": 40, "lh": 2.0, "title_weight": 700, "quote_bg": "rgba(255,255,255,0.07)",
+        "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
         "tbl_head": "rgba(240,236,223,0.10)",
         "bg_cycle": ["#2B3D6E", "#2E4A3D", "#682A34", "#1E1D1B"],  # 蓝/绿/红/黑
     },
