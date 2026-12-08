@@ -129,7 +129,7 @@ def main():
 
     md, body, title, tags, cfg = load_note(note_dir)
     schedule_time = resolve_schedule(args.schedule, cfg)
-    style = args.style or cfg.get("style", "card")
+    style = args.style or cfg.get("style", "light")
     out_dir = note_dir / cfg.get("out", "out")
 
     cmd = [

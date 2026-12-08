@@ -66,6 +66,34 @@ STYLES = {
         "fs": 40, "lh": 1.95, "title_weight": 700, "quote_bg": "#1F1E1C",
         "tbl_head": "rgba(237,235,230,0.10)",
     },
+    # 白底信息图风（2026-12-08，色值实测自参考信息图）：内容页白底黑字，
+    # 小节标题=彩色分组药丸（青/金/紫/橄榄/蓝/灰轮换），强调蓝、警示红；封面仍用深色大字
+    "light": {
+        "bg": "#FFFFFF", "fg": "#333333", "muted": "#999A9C", "line": "#C9CCCE",
+        "accent": "#386B9E", "hl": "rgba(56,107,158,0.15)",
+        "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "fs": 40, "lh": 1.9, "title_weight": 800, "quote_bg": "#F4F6F8",
+        "tbl_head": "rgba(51,51,51,0.06)",
+        "warn_red": "#B32224",
+        "pill_colors": ["#2E7A77", "#C08A3F", "#7E6BA8", "#6E7F45", "#386B9E", "#9AA0A5"],
+        "extra_css": (
+            ".h2{display:inline-block;border-left:none;border-radius:14px;"
+            "padding:12px 30px;color:#FCFBF7;margin:44px 0 26px}"
+            ".t-main strong{color:$accent}"
+            ".p.list .bu{color:$warn_red}"
+        ),
+    },
+    # light 封面专用深色配色（内部用，不在 CLI 暴露）
+    "light_cover": {
+        "bg": "#1E1D1B", "fg": "#F0ECDF", "muted": "rgba(240,236,223,0.62)",
+        "line": "rgba(240,236,223,0.26)",
+        "accent": "#F0ECDF", "hl": "rgba(240,236,223,0.22)",
+        "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
+        "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
+        "tbl_head": "rgba(240,236,223,0.10)",
+    },
     # 深色卡片风：整篇统一一个深色底，颜色在笔记之间轮换（001 蓝→002 绿→003 红→004 黑）
     # 2026-12-04 用户要求：全部无衬线体，标题粗体重感、正文 regular
     "card": {
@@ -248,6 +276,19 @@ def parse_tables(blocks):
     return out
 
 
+_PILL_COLORS = None
+_PILL_CTR = [0]
+
+
+def set_pill_colors(colors):
+    global _PILL_COLORS
+    _PILL_COLORS = colors or None
+
+
+def reset_pills():
+    _PILL_CTR[0] = 0
+
+
 SENT_SPLIT = re.compile(r"(?<=[。！？!?；;])")
 
 
@@ -284,7 +325,12 @@ def unit_html(kind, text):
     if kind == "q":
         return f'<div class="q">{md_to_html(text)}</div>'
     if kind == "h2":
-        return f'<div class="h2">{md_to_html(text)}</div>'
+        style = ""
+        if _PILL_COLORS:
+            c = _PILL_COLORS[_PILL_CTR[0] % len(_PILL_COLORS)]
+            _PILL_CTR[0] += 1
+            style = f' style="background:{c};color:#FCFBF7"'
+        return f'<div class="h2"{style}>{md_to_html(text)}</div>'
     if kind == "table":
         header, rows = text[0], text[1:]
         th = "".join(f"<th>{md_to_html(c)}</th>" for c in header)
@@ -359,7 +405,7 @@ def css_for(style_key, fs_override=None, bg_override=None):
         tbl_head=st.get("tbl_head", "rgba(0,0,0,0.05)"),
         fs=fs, fs_q=fs - 2, fs_tbl=fs - 7, lh=st["lh"], tw=st["title_weight"],
         title_fs=title_size("")[0],
-    )
+    ) + st.get("extra_css", "").replace("$accent", st["accent"]).replace("$warn_red", st.get("warn_red", "#B32224"))
 
 
 def note_color_index(input_path, cycle_len):
@@ -517,7 +563,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", required=True, help="长文 markdown")
     ap.add_argument("--out", required=True, help="输出目录")
-    ap.add_argument("--style", default="card", choices=list(STYLES))
+    ap.add_argument("--style", default="light", choices=["card", "minimal", "magazine", "dark", "light"])
     ap.add_argument("--kicker", default="", help="封面左上小标签 / 结尾页小标签")
     ap.add_argument("--author", default="署名")
     ap.add_argument("--closing", default="", help="结尾页大字，留空则不生成结尾页")
@@ -551,16 +597,32 @@ def main():
         total = 1 + len(pages) + (1 if has_end else 0)
 
         shot = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=DSF)
-        cycle = STYLES[args.style].get("bg_cycle") or [STYLES[args.style]["bg"]]
-        color_idx = note_color_index(args.input, len(cycle))
-        chosen_bg = cycle[color_idx % len(cycle)]
-        css_note = note_css(args.style, color_idx, args.fs)
-        jobs = [(1, cover_html(STYLES[args.style], title, lead, args.kicker, args.author, css_note))]
-        for i, pgs in enumerate(pages, start=2):
-            jobs.append((i, body_html(pgs, i, total, css_note, args.author)))
-        if has_end:
-            jobs.append((total, end_html(args.closing, total, total, css_note,
-                                         args.author, args.kicker)))
+        if args.style == "light":
+            # 封面=深色大字（保持不变），内容页=白底信息图 + 彩色药丸小节
+            ccycle = STYLES["card"]["bg_cycle"]
+            cidx = note_color_index(args.input, len(ccycle))
+            css_cover = css_for("light_cover", args.fs, bg_override=ccycle[cidx])
+            set_pill_colors(STYLES["light"]["pill_colors"])
+            css_light = css_for("light", args.fs)
+            jobs = [(1, cover_html(STYLES["light_cover"], title, lead, args.kicker,
+                                   args.author, css_cover))]
+            for i, pgs in enumerate(pages, start=2):
+                reset_pills()
+                jobs.append((i, body_html(pgs, i, total, css_light, args.author)))
+            if has_end:
+                jobs.append((total, end_html(args.closing, total, total,
+                                             css_light, args.author, args.kicker)))
+        else:
+            cycle = STYLES[args.style].get("bg_cycle") or [STYLES[args.style]["bg"]]
+            color_idx = note_color_index(args.input, len(cycle))
+            chosen_bg = cycle[color_idx % len(cycle)]
+            css_note = note_css(args.style, color_idx, args.fs)
+            jobs = [(1, cover_html(STYLES[args.style], title, lead, args.kicker, args.author, css_note))]
+            for i, pgs in enumerate(pages, start=2):
+                jobs.append((i, body_html(pgs, i, total, css_note, args.author)))
+            if has_end:
+                jobs.append((total, end_html(args.closing, total, total, css_note,
+                                             args.author, args.kicker)))
 
         files = []
         for idx, html in jobs:
@@ -580,8 +642,11 @@ def main():
         f.unlink()
     tmp.rmdir()
 
+    meta_bg = (STYLES["card"]["bg_cycle"] or ["#1E1D1B"])[
+        note_color_index(args.input, len(STYLES["card"]["bg_cycle"] or [1]))] \
+        if args.style in ("light", "card") else STYLES[args.style]["bg"]
     meta = {
-        "style": args.style, "title": title, "lead": lead, "bg": chosen_bg,
+        "style": args.style, "title": title, "lead": lead, "bg": meta_bg,
         "pages": len(files), "images": files, "out_dir": str(out),
     }
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
