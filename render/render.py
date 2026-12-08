@@ -133,6 +133,23 @@ quote-block{display:block}
 .tbl td{color:$fg;padding:14px 18px;border-bottom:1px solid $line;vertical-align:top}
 .tbl tr:last-child td{border-bottom:none}
 .tbl td:first-child,.tbl th:first-child{padding-left:4px}
+
+/* ---------- 信息图化：步骤条 / 数字卡片 / 对比链 ---------- */
+.step{display:flex;align-items:flex-start;gap:22px;margin:0 0 26px}
+.stepnum{flex:none;width:64px;height:64px;border-radius:50%;background:$accent;
+  color:$bg;font-weight:800;font-size:30px;display:flex;align-items:center;
+  justify-content:center;letter-spacing:.02em}
+.stepbody{flex:1;font-size:${fs}px;line-height:1.8;padding-top:6px}
+.tiles{display:flex;gap:20px;margin:6px 0 34px;flex-wrap:wrap}
+.tiles .tile{flex:1;min-width:200px;background:$quote_bg;border-radius:16px;
+  padding:28px 30px 24px;text-align:left}
+.tiles .tv{font-size:58px;font-weight:800;color:$accent;line-height:1.1;
+  font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.tiles .tl{font-size:24px;color:$muted;margin-top:12px;line-height:1.5}
+.chain{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin:6px 0 34px}
+.chain .chip{background:$quote_bg;border:1.5px solid $line;border-radius:14px;
+  padding:16px 26px;font-size:${fs_c}px;font-weight:600;color:$fg}
+.chain .lt{color:$accent;font-weight:800;font-size:${fs_lt}px}
 .h2{font-size:44px;line-height:1.55;font-weight:700;letter-spacing:-.005em;
    margin:46px 0 28px;padding-left:24px;border-left:7px solid $accent}
 .content>.h2:first-child{margin-top:0}
@@ -213,6 +230,11 @@ def parse_input(raw: str):
             flush()
             blocks.append(("list", s[2:].strip()))
             continue
+        m_oli = re.match(r"^(\d{1,2})[.、)）]\s+(.*)", s)
+        if m_oli:
+            flush()
+            blocks.append(("oli", m_oli.group(2).strip()))
+            continue
         if s.startswith("> "):
             flush()
             blocks.append(("q", s[2:].strip()))
@@ -235,6 +257,35 @@ def _rows_from(lines):
         cells = [c.strip() for c in _TABLE_ROW.match(l).group(1).split("|")]
         rows.append(cells)
     return rows
+
+
+NUM_HIT = re.compile(r"[+-]?\d+(?:\.\d+)?\s*(?:%|个百分点|pp|亿|万|倍|天|日|个月|年|人|美元|元)")
+
+
+def promote_visual_blocks(blocks):
+    """信息图化检测：数字密集的短段 → stat 卡片行；A＜B＜C 对比链 → chain chips。"""
+    out = []
+    for kind, text in blocks:
+        if kind != "p":                      # table 块的 text 是 list，必须跳过
+            out.append((kind, text))
+            continue
+        flat = text.replace("\n", " ").strip()
+        nums = NUM_HIT.findall(flat)
+        # chain：≥3 段的 ＜/< 比较链，各段短
+        if ("＜" in flat or flat.count(" < ") >= 2) and flat.count("<") + flat.count("＜") >= 2:
+            segs = [x.strip(" 。；;") for x in re.split(r"\s*[＜<]\s*", flat) if x.strip()]
+            if len(segs) >= 3 and all(len(x) <= 22 for x in segs):
+                out.append(("chain", " < ".join(segs)))
+                continue
+        # stat：数字命中 ≥2、全文较短 → 数字卡片行
+        if len(nums) >= 2 and len(flat) <= 90 and kind == "p":
+            segs = [x.strip(" 。；;，,") for x in re.split(r"[；;。]|，(?=.*\d)", flat) if x.strip()]
+            segs = [x for x in segs if NUM_HIT.search(x)]
+            if len(segs) >= 2:
+                out.append(("stat", " | ".join(segs)))
+                continue
+        out.append((kind, text))
+    return out
 
 
 def parse_tables(blocks):
@@ -278,6 +329,11 @@ def parse_tables(blocks):
 
 _PILL_COLORS = None
 _PILL_CTR = [0]
+_OLI_CTR = [0]
+
+
+def reset_oli():
+    _OLI_CTR[0] = 0
 
 
 def set_pill_colors(colors):
@@ -293,20 +349,13 @@ SENT_SPLIT = re.compile(r"(?<=[。！？!?；;])")
 
 
 def to_units(blocks):
-    """切成最小排版单元：段落按句切（可在句子间断页），列表/引用/小标题整体不可分。
-    返回 (kind, text, pid)，同一段的句子共享 pid，渲染时再合并回整段。"""
+    """切成最小排版单元：段落按句切（可在句子间断页），列表/引用/小标题/表格/oli/stat/chain
+    整体不可分。返回 (kind, text, pid)，同一段的句子共享 pid，渲染时再合并回整段。"""
     units, pid = [], 0
     for kind, text in blocks:
-        if kind in ("list", "q", "h2"):
+        if kind in ("list", "q", "h2", "oli", "stat", "chain", "table"):
             pid += 1
             units.append((kind, text, f"s{pid}"))
-            continue
-        if kind == "table":
-            header, rows = text[0], text[1:]
-            CHUNK = 10                     # 每块最多 10 行数据，超高表格自动分块跨页
-            for k in range(0, len(rows), CHUNK):
-                pid += 1
-                units.append(("table", [header] + rows[k:k + CHUNK], f"s{pid}"))
             continue
         for para in text.split("\n"):
             para = para.strip()
@@ -331,6 +380,28 @@ def unit_html(kind, text):
             _PILL_CTR[0] += 1
             style = f' style="background:{c};color:#FCFBF7"'
         return f'<div class="h2"{style}>{md_to_html(text)}</div>'
+    if kind == "oli":
+        n = _OLI_CTR[0] + 1
+        _OLI_CTR[0] += 1
+        return (f'<div class="step"><span class="stepnum">{n:02d}</span>'
+                f'<div class="stepbody">{md_to_html(text)}</div></div>')
+    if kind == "stat":
+        tiles = []
+        for seg in (text or "").split(" | "):
+            m_num = re.search(r"[+-]?\d+(?:\.\d+)?\s*(?:%|个百分点|pp|亿|万|倍|天|日|个月|年|人|美元|元)?", seg)
+            if not m_num:
+                continue
+            val = m_num.group(0).strip()
+            label = (seg[:m_num.start()] + seg[m_num.end():]).strip(" ：:，,。") or "—"
+            tiles.append(f'<div class="tile"><div class="tv">{md_to_html(val)}</div>'
+                         f'<div class="tl">{md_to_html(label)}</div></div>')
+        return f'<div class="tiles">{"".join(tiles)}</div>'
+    if kind == "chain":
+        parts = [x.strip() for x in (text or "").split(" < ")]
+        chips = "".join(f'<span class="chip">{md_to_html(x)}</span>'
+                        + ('<span class="lt">&lt;</span>' if i < len(parts) - 1 else "")
+                        for i, x in enumerate(parts))
+        return f'<div class="chain">{chips}</div>'
     if kind == "table":
         header, rows = text[0], text[1:]
         th = "".join(f"<th>{md_to_html(c)}</th>" for c in header)
@@ -403,7 +474,8 @@ def css_for(style_key, fs_override=None, bg_override=None):
         accent=st["accent"], hl=st["hl"], font=st["font"], title_font=st["title_font"],
         quote_bg=st["quote_bg"],
         tbl_head=st.get("tbl_head", "rgba(0,0,0,0.05)"),
-        fs=fs, fs_q=fs - 2, fs_tbl=fs - 7, lh=st["lh"], tw=st["title_weight"],
+        fs=fs, fs_q=fs - 2, fs_tbl=fs - 7, fs_c=fs - 4, fs_lt=fs - 2,
+        lh=st["lh"], tw=st["title_weight"],
         title_fs=title_size("")[0],
     ) + st.get("extra_css", "").replace("$accent", st["accent"]).replace("$warn_red", st.get("warn_red", "#B32224"))
 
@@ -575,6 +647,7 @@ def main():
     raw = Path(args.input).read_text(encoding="utf-8")
     title, lead, blocks = parse_input(raw)
     blocks = parse_tables(blocks)
+    blocks = promote_visual_blocks(blocks)
     title = args.title or title or "无标题"
     lead = args.lead or lead
     units = to_units(blocks)
@@ -597,6 +670,7 @@ def main():
         total = 1 + len(pages) + (1 if has_end else 0)
 
         shot = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=DSF)
+        reset_oli()
         if args.style == "light":
             # 封面=深色大字（保持不变），内容页=白底信息图 + 彩色药丸小节
             ccycle = STYLES["card"]["bg_cycle"]
