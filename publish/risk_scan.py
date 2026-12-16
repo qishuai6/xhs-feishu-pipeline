@@ -66,6 +66,34 @@ def words():
 VARIANT_STRIP = re.compile(r"[\s\.\-·•*_=+,，。!！?？、~/\\|()（）\[\]【】{}<>「」'\"“”‘’#@$%^&;:：;]+")
 
 
+# 标的词 + 收益数字 组合触发器（2026-12-16 用户判例：「早5年买纳指，63岁差2000万」）
+UNDERLYING_RE = re.compile(
+    r"纳指|标普|纳斯达克|ETF|QDII|513\d{3}|159\d{3}|300\d{3}|基金|股票|股|指数|红利|银行股|"
+    r"定投|港股|美股|A股|茅台|特斯拉|黄金ETF|VGT|VOO|QQQ")
+RETURN_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*%|赚了?\s*\d+|亏了?\s*\d+|\d+\s*万|收益|回报|翻倍|财务自由|年化|"
+    r"(?:早|晚|晚?\d+年|\d+岁)[^，。\n]{0,12}(?:差|赚|亏|攒)\s*\d+\s*万")
+
+
+def title_combo_hits(title: str):
+    """标题级强触发器：标题同时含「具体标的」和「收益数字/回报承诺」→ block。
+    另：「N岁差N万 / 早N年攒N万」类未来收益测算 → block。标题是信息流第一眼，
+    这类组合是投资类内容最强风控触发器（用户判例 2026-12-16）。"""
+    hits = []
+    t = title or ""
+    has_u = bool(UNDERLYING_RE.search(t))
+    has_r = bool(RETURN_RE.search(t))
+    if has_u and has_r:
+        hits.append({"word": "标的+收益数字组合", "level": "block",
+                     "layer": "标题触发器", "source": "title",
+                     "context": t[:60]})
+    if re.search(r"(?:\d+岁|\d+年)[^，。\n]{0,10}(?:差|赚|亏|攒)\s*\d+\s*万", t):
+        hits.append({"word": "未来收益测算式标题", "level": "block",
+                     "layer": "标题触发器", "source": "title",
+                     "context": t[:60]})
+    return hits
+
+
 def normalize(text: str) -> str:
     """对抗常见变体：全半角统一、繁简折叠（NFKC 基本覆盖常用）、剔除分隔符号。"""
     t = unicodedata.normalize("NFKC", text or "")
@@ -129,12 +157,20 @@ def scan_note_dir(note_dir: Path):
         texts.append((d.get("closing", ""), "note.json/closing"))
     lm = note_dir / "long.md"
     if lm.exists():
-        texts.append((lm.read_text(encoding="utf-8"), "long.md(卡片文字)"))
+        lm_text = lm.read_text(encoding="utf-8")
+        texts.append((lm_text, "long.md(卡片文字)"))
     if not texts:
         raise SystemExit(f"❌ {note_dir} 里没有 note.json / long.md")
     all_hits = []
     for t, src in texts:
         all_hits.extend(scan(t, src))
+        if src == "note.json/title":
+            all_hits.extend(title_combo_hits(t))
+    # 封面 # 行是信息流第一眼，同样过标题组合触发器
+    if lm.exists():
+        for l in lm_text.splitlines():
+            if l.startswith("# ") and l[2:].strip():
+                all_hits.extend(title_combo_hits(l[2:].strip()))
     return all_hits
 
 
