@@ -193,17 +193,18 @@ def main():
         sys.exit("✗ note.json 里没有 body（小红书正文），无法填草稿")
 
     if args.platform == "wechat":
-        # 文章模式（2026-12-08 定稿）：卡片图插入正文 + 全文文字 + 自动封面，存草稿（每天仅 1 次群发额度，发表留给用户）
+        # 文章模式（2026-12-17 定稿）：正文纯文字 + 单独横版封面图（2.35:1，从图片库上传，不进正文），存草稿
+        cover = meta.get("wechat_cover") or str(out_dir / "wechat-cover.png")
         cmdp = [
             PY, str(BASE / "publish" / "wechat_publish.py"),
-            "--images", str(out_dir),
+            "--images", cover,
             "--title", title,
             "--digest", body.strip()[:120],
             "--body", body,
         ]
         if args.dry_run:
             cmdp.append("--dry-run")
-        print("\n▶ 公众号文章（卡片图+全文+封面，填好+保存草稿）…")
+        print("\n▶ 公众号文章（纯文字正文+横版封面，填好+保存草稿）…")
         if args.schedule:
             print("  ℹ️ 文章模式：填好+存草稿；发表/定时到草稿箱手动操作")
         rp = subprocess.run(cmdp, text=True)

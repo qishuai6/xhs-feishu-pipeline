@@ -214,46 +214,6 @@ async function main() {
     ev("body-text", { chars: (CONFIG.body || "").length });
     await stepShot(page, "02-body");
 
-    // 4.5 插入封面图（正文第 1 张 card 封面，插在正文最开头，用于设置文章封面）
-    // 路线：光标先回到正文最前 → 工具栏「图片」→ 弹层里静态 input[name=file] setInputFiles（12-08 贴图版同款）
-    // 注意：先输文字后插图，光标在末尾，必须先归位否则图落到文末
-    await page.evaluate(() => {
-      const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
-        .find((e) => e.getBoundingClientRect().height > 300);
-      if (ed) {
-        ed.focus();
-        const sel = window.getSelection();
-        sel.removeAllRanges();
-        const r = document.createRange();
-        r.setStart(ed, 0);
-        r.collapse(true);
-        sel.addRange(r);
-      }
-    }).catch(() => {});
-    await sleep(400);
-    await page.keyboard.press("Control+Home").catch(() => {});
-    await page.keyboard.press("Meta+ArrowUp").catch(() => {});
-    await sleep(300);
-    await clickMarked(page, "图片", "工具栏-图片");
-    await sleep(1500);
-    await page.setInputFiles('input[name="file"]', [CONFIG.images[0]]).catch(() => {});
-    // 轮询等封面图上传进正文（mmbiz 域名 img，最多 30s）
-    let coverN = 0;
-    for (let i = 0; i < 15; i++) {
-      await sleep(2000);
-      coverN = await page.evaluate(() => {
-        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
-          .find((e) => e.getBoundingClientRect().height > 300);
-        const scope = ed || document;
-        return Array.from(scope.querySelectorAll("img"))
-          .filter((x) => (x.src || "").includes("mmbiz") && x.getBoundingClientRect().height > 40).length;
-      }).catch(() => 0);
-      if (coverN >= 1) break;
-    }
-    ev("cover-img-inserted", { inBody: coverN >= 1, n: coverN });
-    if (coverN < 1) throw new Error("封面图没有上传进正文");
-    await stepShot(page, "025-cover-img");
-
     // 5. 标题 / 作者 / 摘要
     await page.focus('div.ProseMirror[data-placeholder*="标题"]');
     await page.keyboard.insertText(CONFIG.title);
@@ -279,9 +239,177 @@ async function main() {
     if (!filled.title) throw new Error("标题写入失败");
     await stepShot(page, "03-filled");
 
-    // 5. 原创声明（发表面板 → 原创 未声明 → 文字原创 → 确定）
-    await clickMarked(page, "发表", "打开发表面板");
-    await sleep(2000);
+    // 5.5 设置文章封面（横版 2.35:1 单独封面图，从图片库上传，不进正文）
+    await page.evaluate(() => { const area = document.querySelector(".setting-group__cover_area"); if (area) area.scrollIntoView({ block: "center" }); }).catch(() => {});
+    await sleep(600);
+    let coverHover = false;
+    try {
+      const cardSel = await page.evaluate(() => {
+        const cards = Array.from(document.querySelectorAll(".select-cover__btn, [class*='select-cover']"))
+          .filter((b) => b.getBoundingClientRect().width > 50);
+        if (!cards.length) return null;
+        cards[0].setAttribute("data-wx-coverbtn", "1");
+        return '[data-wx-coverbtn="1"]';
+      });
+      if (cardSel) { await page.hover(cardSel); await sleep(1200); coverHover = true; }
+    } catch {}
+    ev("cover-card-hover", { hovered: coverHover });
+    const clickCoverBtn = async (label) => {
+      const ok = await page.evaluate((txt) => {
+        document.querySelectorAll("[data-wx-coverbtn]").forEach((e) => e.removeAttribute("data-wx-coverbtn"));
+        const btns = Array.from(document.querySelectorAll("button, a, div, span, .weui-desktop-btn"))
+          .filter((b) => (b.innerText || "").trim() === txt && b.getBoundingClientRect().width > 20 && b.getBoundingClientRect().height > 10);
+        if (!btns.length) return false;
+        btns.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+        btns[0].setAttribute("data-wx-coverbtn", "1");
+        return true;
+      }, label).catch(() => false);
+      if (ok) await page.click('[data-wx-coverbtn="1"]').catch(() => {});
+      return ok;
+    };
+    const libClicked = await clickCoverBtn("从图片库选择");
+    ev("cover-lib-open", { clicked: libClicked });
+    if (!libClicked) throw new Error("封面浮层没找到「从图片库选择」");
+    await sleep(3000);
+    await stepShot(page, "035-cover-lib");
+    const libInfo = await page.evaluate(() => {
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const inputs = Array.from(document.querySelectorAll("input[type=file]")).map((i) => ({ name: i.name, accept: i.accept, cls: String(i.className).slice(0, 40), vis: vis(i) }));
+      const btns = Array.from(document.querySelectorAll("button, a, .weui-desktop-btn"))
+        .filter(vis).map((b) => ({ t: (b.innerText || "").trim().slice(0, 16), w: Math.round(b.getBoundingClientRect().width), h: Math.round(b.getBoundingClientRect().height) }))
+        .filter((b) => b.t && b.w > 20 && b.w < 400).slice(0, 25);
+      const texts = Array.from(document.querySelectorAll("div"))
+        .filter((d) => { const r = d.getBoundingClientRect(); const s = (d.innerText || "").trim(); return r.width > 300 && r.width < 1400 && r.height > 200 && r.height < 1000 && s.length < 500; })
+        .map((d) => (d.innerText || "").replace(/\n+/g, " | ").slice(0, 160)).slice(0, 6);
+      return { inputs, btns, texts };
+    }).catch((e) => ({ err: String(e).slice(0, 100) }));
+    ev("cover-lib-info", libInfo);
+
+    // 上传横版封面：必须用「图片库弹层内」的 file input（页面工具栏也有同名 input，
+    // 误用会把图插进正文——13:31 实测判例）
+    const upMark = await page.evaluate(() => {
+      document.querySelectorAll("[data-wx-upfile]").forEach((e) => e.removeAttribute("data-wx-upfile"));
+      const cands = Array.from(document.querySelectorAll("div"))
+        .filter((d) => {
+          const s = d.innerText || "";
+          const r = d.getBoundingClientRect();
+          if (!(r.width > 400 && r.height > 250)) return false;
+          if (!(s.includes("我的图片") || s.includes("上传文件") || s.includes("上传图片"))) return false;
+          return d.querySelectorAll('input[type=file]').length > 0;
+        })
+        .map((d) => ({ d, a: d.getBoundingClientRect().width * d.getBoundingClientRect().height }))
+        .sort((x, y) => x.a - y.a);
+      if (!cands.length) return { ok: false };
+      const dlg = cands[0].d;
+      const inputs = Array.from(dlg.querySelectorAll('input[type=file]'));
+      const inp = inputs.find((i) => (i.accept || "").includes("image")) || inputs[0];
+      inp.setAttribute("data-wx-upfile", "1");
+      return { ok: true, n: inputs.length, accept: (inp.accept || "").slice(0, 60), cls: String(dlg.className).slice(0, 50) };
+    }).catch(() => ({ ok: false }));
+    ev("cover-upload-input", upMark);
+    if (!upMark.ok) throw new Error("图片库弹层里没找到上传文件 input");
+    // 记录上传前的首项，用于判断新图出现
+    const beforeFirst = await page.evaluate(() => {
+      const it = document.querySelector(".weui-desktop-img-picker__item");
+      return it ? (it.innerText || "").trim().slice(0, 50) : "";
+    }).catch(() => "");
+    await page.setInputFiles('[data-wx-upfile="1"]', [CONFIG.images[0]]).catch((e) => ev("cover-setfile-err", { e: String(e).slice(0, 120) }));
+    // 轮询等新图出现（网格首项变化，最多 25s），同时 dump 前 3 项便于核对
+    let newItem = null;
+    for (let i = 0; i < 12 && !newItem; i++) {
+      await sleep(2000);
+      newItem = await page.evaluate((prev) => {
+        const items = Array.from(document.querySelectorAll(".weui-desktop-img-picker__item"));
+        if (!items.length) return null;
+        const first = items[0];
+        const t0 = (first.innerText || "").trim().slice(0, 60);
+        if (t0 === prev) return null;
+        return { total: items.length,
+                 items: items.slice(0, 3).map((x) => (x.innerText || "").trim().slice(0, 60)) };
+      }, beforeFirst).catch(() => null);
+    }
+    ev("cover-upload-result", { newItem });
+    await stepShot(page, "036-cover-uploaded");
+    if (!newItem) throw new Error("封面上传后图片库没有刷新出新图");
+
+    // 选中刚上传的第 1 张（新图在网格最前）
+    const selState = await page.evaluate(() => {
+      const items = Array.from(document.querySelectorAll(".weui-desktop-img-picker__item"));
+      if (!items.length) return { ok: false };
+      const item = items[0];
+      const already = /selected/.test(String(item.className));
+      item.setAttribute("data-wx-libitem", "1");
+      const r = item.getBoundingClientRect();
+      return { ok: true, already, text: (item.innerText || "").trim().slice(0, 40),
+               pt: [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)] };
+    }).catch((e) => ({ ok: false, err: String(e).slice(0, 80) }));
+    ev("cover-lib-select", selState);
+    if (selState.ok && !selState.already) {
+      try { await page.click('[data-wx-libitem="1"]', { timeout: 2500 }); }
+      catch {
+        await page.evaluate(() => {
+          const el = document.querySelector('[data-wx-libitem="1"]');
+          if (!el) return;
+          const r = el.getBoundingClientRect();
+          const o = { bubbles: true, cancelable: true, view: window, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+          el.dispatchEvent(new MouseEvent("mousedown", o));
+          el.dispatchEvent(new MouseEvent("mouseup", o));
+          el.dispatchEvent(new MouseEvent("click", o));
+        }).catch(() => {});
+      }
+      await sleep(1200);
+    }
+    await sleep(800);
+
+    // 循环点「下一步 / 确认 / 完成」（裁剪页可能多步），直到封面区出现缩略图
+    // 验证：封面区不再显示「拖拽或选择封面 / 必须插入一张图片」，或有 img/背景图
+    // 实测：封面区 DOM 里始终有隐藏占位/图标元素（0 尺寸），文案也不可靠；
+    // 唯一可靠判据 = 封面区里出现可见的大缩略图（img 或 background-image，宽>50 高>30）
+    const coverIsSet = () => page.evaluate(() => {
+      const area = document.querySelector(".setting-group__cover_area");
+      if (!area) return false;
+      const big = (e) => { const r = e.getBoundingClientRect(); return r.width > 50 && r.height > 30; };
+      if (Array.from(area.querySelectorAll("img")).some(big)) return true;
+      return Array.from(area.querySelectorAll("*")).some((e) => big(e) && /url\(/.test(String(e.style.backgroundImage || "")));
+    }).catch(() => false);
+    let coverSet = false;
+    for (let i = 0; i < 8 && !coverSet; i++) {
+      coverSet = await coverIsSet();
+      if (coverSet) break;
+      const nxt = await page.evaluate(() => {
+        document.querySelectorAll("[data-wx-nxt]").forEach((e) => e.removeAttribute("data-wx-nxt"));
+        for (const el of document.querySelectorAll("button, a, .weui-desktop-btn")) {
+          const s = (el.innerText || "").trim();
+          const r = el.getBoundingClientRect();
+          if ((s === "下一步" || s === "确认" || s === "完成") && r.width > 0 && r.width < 300
+              && !/disabled/.test(String(el.className)) && !el.disabled) {
+            el.setAttribute("data-wx-nxt", "1");
+            return s;
+          }
+        }
+        return null;
+      }).catch(() => null);
+      if (!nxt) { await sleep(1500); continue; }
+      ev("cover-next", { step: nxt });
+      try { await page.click('[data-wx-nxt="1"]', { timeout: 3000 }); }
+      catch {
+        const pt = await page.evaluate(() => {
+          const el = document.querySelector('[data-wx-nxt="1"]');
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }).catch(() => null);
+        if (pt) await page.mouse.click(pt.x, pt.y).catch(() => {});
+      }
+      await sleep(2500);
+    }
+    ev("cover-set", { done: coverSet });
+    if (!coverSet) throw new Error("封面设置未完成（封面区缩略图未出现）");
+    await stepShot(page, "037-cover-set");
+
+    // 5. 原创声明（页面内设置行：原创 未声明 → 文字原创 → 确定）
+    // 铁律：绝不点底部「发表」按钮——有封面后它会弹出最终发表确认框（13:36 实测判例）；
+    // 原创/合集等设置行本来就内联在封面区下方，不需要打开发表面板
     const ycOpen = await clickRowValue(page, "原创", "未声明", "声明类型");
     ev("yuanchuang-dialog", { open: ycOpen });
     if (ycOpen) {
@@ -419,7 +547,18 @@ async function main() {
     })();
     ev("mingpian-result", { hit: resHit });
     if (!resHit) throw new Error(`搜索 "${CONFIG.account_name}" 无结果`);
-    await page.click('[data-wx-res="1"]');
+    try { await page.click('[data-wx-res="1"]', { timeout: 2500 }); }
+    catch {
+      // 卡片内 <strong> 等子元素拦截 pointer events 时，退回坐标点击（事件冒泡到卡片）
+      const pt = await page.evaluate(() => {
+        const el = document.querySelector('[data-wx-res="1"]');
+        if (!el) return null;
+        el.scrollIntoView({ block: "center" });
+        const r = el.getBoundingClientRect();
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+      }).catch(() => null);
+      if (pt) await page.mouse.click(pt.x, pt.y).catch(() => {});
+    }
     await sleep(1500);
     // 选中卡片后底部「插入」按钮由灰变绿，等它可点再点（漏点 = 名片不入正文）
     const insertSel = () => page.evaluate(() => {

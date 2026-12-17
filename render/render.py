@@ -93,6 +93,8 @@ STYLES = {
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
         "tbl_head": "rgba(240,236,223,0.10)",
+        "extra_css": ".h2{display:inline-block;border-left:none;border-radius:14px;"
+                     "padding:12px 30px;color:#FCFBF7;margin:44px 0 26px}",
     },
     # 深色卡片风：整篇统一一个深色底，颜色在笔记之间轮换（001 蓝→002 绿→003 红→004 黑）
     # 2026-12-04 用户要求：全部无衬线体，标题粗体重感、正文 regular
@@ -278,10 +280,13 @@ def promote_visual_blocks(blocks):
             if len(segs) >= 3 and all(len(x) <= 22 for x in segs):
                 out.append(("chain", " < ".join(segs)))
                 continue
-        # stat：数字命中 ≥2、全文较短 → 数字卡片行
-        if len(nums) >= 2 and len(flat) <= 90 and kind == "p":
+        # stat：数字卡片行。只认「短数据段」：全文 ≤60 字、按标点切出的每段 ≤14 字、
+        # 且段内不含叙述性字眼（已/都在/以来…）——叙述句保持文字排版，不拆卡
+        if len(nums) >= 2 and len(flat) <= 60 and kind == "p":
             segs = [x.strip(" 。；;，,") for x in re.split(r"[；;。]|，(?=.*\d)", flat) if x.strip()]
-            segs = [x for x in segs if NUM_HIT.search(x)]
+            narr = ("已", "都在", "以来", "的话", "要是", "后来", "当时")
+            segs = [x for x in segs
+                    if NUM_HIT.search(x) and len(x) <= 14 and not any(w in x for w in narr)]
             if len(segs) >= 2:
                 out.append(("stat", " | ".join(segs)))
                 continue
@@ -608,6 +613,66 @@ def cover_html(st, title, lead, kicker, author, css):
 </div></div></body></html>"""
 
 
+COVER_W, COVER_H = 1080, 460      # 公众号横版封面 2.35:1
+COVER_PAD_X, COVER_PAD_Y = 64, 42
+
+
+def fit_hcover_title(text, max_w=None):
+    """横版封面主标题：按宽度自适应 1~2 行，字号上限 96px。"""
+    max_w = max_w or (COVER_W - COVER_PAD_X * 2)
+    toks = _tokens(text or "标题")
+    wid = [w for _, w in toks]
+    total = sum(wid)
+    # 1 行放得下且字号够大
+    fs1 = min(96, int(max_w / max(total, 1) * 0.96))
+    if fs1 >= 64:
+        return [text], fs1
+    # 2 行：找最均衡的切点
+    best_i, best_w = 1, total
+    for i in range(1, len(toks)):
+        w = max(sum(wid[:i]), sum(wid[i:]))
+        if w < best_w:
+            best_w, best_i = w, i
+    l1 = "".join(s for s, _ in toks[:best_i])
+    l2 = "".join(s for s, _ in toks[best_i:])
+    fs2 = min(84, int(max_w / max(best_w, 1) * 0.96))
+    return [l1, l2], fs2
+
+
+def wechat_cover_html(title, lead, kicker, author, css):
+    """公众号横版封面（2.35:1，1080×460）：与卡片封面同配色/同字体。
+    第 1 个 # 行=主标题大字，后续 # 行=副标题，> 行=导语小字。"""
+    lines = [l for l in title.split("\n") if l.strip()]
+    main = lines[0] if lines else "标题"
+    subs = lines[1:]
+    tl, fs = fit_hcover_title(main)
+    parts = [f'<div class="t-main" style="font-size:{fs}px;line-height:1.16">{md_to_html(seg)}</div>'
+             for seg in tl]
+    for l in subs:
+        sub_fs = max(26, min(40, int((COVER_W - COVER_PAD_X * 2) / max(len(l), 1) * 0.96)))
+        parts.append(f'<div class="wcov-sub" style="font-size:{sub_fs}px">{md_to_html(l)}</div>')
+    if lead:
+        parts.append(f'<div class="wcov-lead">{md_to_html(lead)}</div>')
+    kick = f'<div class="kicker"><i></i>{md_to_html(kicker)}</div>' if kicker else "<div></div>"
+    fg = STYLES["light_cover"]["fg"]
+    muted = STYLES["light_cover"]["muted"]
+    override = f"""
+html,body{{width:{COVER_W}px;height:{COVER_H}px;overflow:hidden}}
+.page{{width:{COVER_W}px;height:{COVER_H}px;padding:{COVER_PAD_Y}px {COVER_PAD_X}px}}
+.wcov-mid{{flex:1;display:flex;flex-direction:column;justify-content:center;padding:2px 0 0}}
+.wcov-sub{{font-weight:700;line-height:1.32;color:{fg};margin-top:14px;letter-spacing:.01em}}
+.wcov-lead{{font-size:25px;line-height:1.45;color:{muted};margin-top:12px}}
+.page .kicker{{font-size:20px}}
+.page .cover-foot{{font-size:18px}}
+"""
+    return f"""<!doctype html><html><head><meta charset="utf-8"><style>{css}\n{override}</style></head><body>
+<div class="page"><div class="cover">
+{kick}
+<div class="wcov-mid">{''.join(parts)}</div>
+<div class="cover-foot"><span>{md_to_html(author)}</span><span>公众号封面</span></div>
+</div></div></body></html>"""
+
+
 def body_html(units, page_no, total, css, author):
     inner = render_units(units)
     return f"""<!doctype html><html><head><meta charset="utf-8"><style>{css}</style></head><body>
@@ -673,20 +738,21 @@ def main():
         shot = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=DSF)
         reset_oli()
         if args.style == "light":
-            # 封面=深色大字（保持不变），内容页=白底信息图 + 彩色药丸小节
+            # 2026-12-16 用户要求：整篇统一一个深色底（封面+内容页同色），颜色按笔记序号轮换；
+            # 信息图元素（药丸小节/表格/步骤条/数字卡/对比链）全部保留在深色上
             ccycle = STYLES["card"]["bg_cycle"]
             cidx = note_color_index(args.input, len(ccycle))
-            css_cover = css_for("light_cover", args.fs, bg_override=ccycle[cidx])
+            chosen = ccycle[cidx]
+            css_note = css_for("light_cover", args.fs, bg_override=chosen)
             set_pill_colors(STYLES["light"]["pill_colors"])
-            css_light = css_for("light", args.fs)
             jobs = [(1, cover_html(STYLES["light_cover"], title, lead, args.kicker,
-                                   args.author, css_cover))]
+                                   args.author, css_note))]
             for i, pgs in enumerate(pages, start=2):
                 reset_pills()
-                jobs.append((i, body_html(pgs, i, total, css_light, args.author)))
+                jobs.append((i, body_html(pgs, i, total, css_note, args.author)))
             if has_end:
                 jobs.append((total, end_html(args.closing, total, total,
-                                             css_light, args.author, args.kicker)))
+                                             css_note, args.author, args.kicker)))
         else:
             cycle = STYLES[args.style].get("bg_cycle") or [STYLES[args.style]["bg"]]
             color_idx = note_color_index(args.input, len(cycle))
@@ -711,6 +777,22 @@ def main():
             im.save(dst, "PNG", optimize=True)
             files.append(str(dst))
         shot.close()
+
+        # 公众号横版封面（2.35:1，1080×460）：单独一张，供公众号封面设置上传（不进正文、不进小红书图片列表）
+        cover_dst = None
+        try:
+            wc_shot = browser.new_page(viewport={"width": COVER_W, "height": COVER_H},
+                                       device_scale_factor=DSF)
+            wc_shot.set_content(wechat_cover_html(title, lead, args.kicker, args.author, css_note))
+            wc_shot.wait_for_timeout(60)
+            hi_cov = tmp / "wechat-cover.png"
+            wc_shot.screenshot(path=str(hi_cov))
+            wc_shot.close()
+            im = Image.open(hi_cov).convert("RGB").resize((COVER_W, COVER_H), Image.LANCZOS)
+            cover_dst = out / "wechat-cover.png"
+            im.save(cover_dst, "PNG", optimize=True)
+        except Exception as e:
+            print(f"⚠️ 横版公众号封面生成失败：{e}")
         browser.close()
 
     for f in tmp.glob("*.png"):
@@ -723,6 +805,7 @@ def main():
     meta = {
         "style": args.style, "title": title, "lead": lead, "bg": meta_bg,
         "pages": len(files), "images": files, "out_dir": str(out),
+        "wechat_cover": str(cover_dst) if cover_dst else "",
     }
     (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"✓ 生成 {len(files)} 页 -> {out}")
