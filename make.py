@@ -6,7 +6,7 @@
 用法：
   python3 make.py --new 003-选题名                             # 从模板新建一篇
   python3 make.py --dir notes/003-选题名                       # 只出图，不碰账号
-  python3 make.py --dir notes/003-选题名 --schedule            # 出图 + 当天 19:31 定时发布
+  python3 make.py --dir notes/003-选题名 --schedule            # 出图 + 定时发布（默认晚 19:00）
   python3 make.py --dir notes/003-选题名 --draft               # 出图 + 存草稿
   python3 make.py --dir notes/003-选题名 --schedule --headed   # 同上，能看到浏览器操作
 
@@ -79,10 +79,10 @@ def load_note(note_dir: Path):
 
 
 def resolve_schedule(arg, cfg):
-    """--schedule 不传值或传 auto 时，取当天 19:31；已过则顺延到次日 19:31。"""
+    """--schedule 不传值或传 auto 时，取当天 19:00；已过则顺延到次日 19:00。"""
     from datetime import datetime, timedelta
     if not arg or arg == "auto":
-        hh, mm = cfg.get("schedule_time", "19:31").split(":")
+        hh, mm = cfg.get("schedule_time", "19:00").split(":")
         t = datetime.now().replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
         if t <= datetime.now():
             t += timedelta(days=1)
@@ -107,7 +107,7 @@ def main():
     ap.add_argument("--platform", default="xhs", choices=["xhs", "wechat"],
                     help="发布到哪个平台：xhs=小红书（默认）；wechat=微信公众号（文章贴图）")
     ap.add_argument("--schedule", nargs="?", const="auto", default=None, metavar="时间",
-                    help="定时发布，如 \"2026-11-05 19:31\"；不带值=当天 19:31（已过则顺延到次日）")
+                    help="定时发布，如 \"2026-11-05 19:00\"；不带值=当天 19:00（已过则顺延到次日）")
     args = ap.parse_args()
 
     if args.new:

@@ -87,9 +87,9 @@ python3 make.py --dir notes/001-我的选题名 --dry-run --keep
 ### 4. 真实发布
 
 ```bash
-# 小红书：定时发布（默认当天 19:31，已过顺延次日；可指定时间）
+# 小红书：定时发布（默认当天 19:00；账号节奏为一天两发——早 07:00 / 晚 19:00）
 python3 make.py --dir notes/001-我的选题名 --schedule
-python3 make.py --dir notes/001-我的选题名 --schedule "2026-11-10 20:00"
+python3 make.py --dir notes/001-我的选题名 --schedule "2026-11-10 07:00"
 
 # 微信公众号：贴图填好 + 保存草稿（到 mp.weixin.qq.com 草稿箱过目后手动发表）
 python3 make.py --dir notes/001-我的选题名 --platform wechat
