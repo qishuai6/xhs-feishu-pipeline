@@ -153,6 +153,98 @@ async function clickRowValue(page, rowPrefix, valueText, openMarker) {
   return false;
 }
 
+// 创作来源声明（2026-12-17 用户要求：投资观点，仅供参考）
+async function setCreationSource(page, label, noteText) {
+  const opened = await clickRowValue(page, "创作来源", "无需声明", "声明类型")
+    || await clickRowValue(page, "创作来源", "未添加", "声明类型");
+  ev("source-dialog", { open: opened });
+  if (!opened) return { ok: false, why: "弹层未开或已设置" };
+  await sleep(800);
+  // 首跑 dump 弹层结构（选项/输入框/按钮）
+  const dump = await page.evaluate(() => {
+    const dlg = Array.from(document.querySelectorAll("div")).find((d) => {
+      const r = d.getBoundingClientRect();
+      return r.width > 250 && r.width < 1000 && r.height > 100 && r.height < 2000
+        && (d.innerText || "").includes("声明类型") && (d.innerText || "").includes("取消");
+    });
+    const scope = dlg || document;
+    return {
+      dlgCls: dlg ? String(dlg.className).slice(0, 50) : "none",
+      options: Array.from(scope.querySelectorAll("div,span,label,li"))
+        .map((e) => { const r = e.getBoundingClientRect(); return { t: (e.innerText || "").trim().slice(0, 20), w: Math.round(r.width), h: Math.round(r.height) }; })
+        .filter((x) => x.t && x.t.length <= 12 && x.w > 20 && x.w < 300 && x.h > 10).slice(0, 20),
+      inputs: Array.from(scope.querySelectorAll("input, textarea")).map((i) => ({ ph: i.placeholder || "", name: i.name || "", vis: i.getBoundingClientRect().width > 0 })),
+      buttons: Array.from(scope.querySelectorAll("button, a, .weui-desktop-btn"))
+        .map((b) => { const r = b.getBoundingClientRect(); return { t: (b.innerText || "").trim().slice(0, 10), w: Math.round(r.width) }; })
+        .filter((b) => b.t && b.w > 0).slice(0, 10),
+    };
+  }).catch((e) => ({ err: String(e).slice(0, 80) }));
+  ev("source-dump", dump);
+  // 点来源类型选项
+  const hit = await page.evaluate((lb) => {
+    document.querySelectorAll("[data-wx-opt]").forEach((e) => e.removeAttribute("data-wx-opt"));
+    const els = Array.from(document.querySelectorAll("div,span,label,li")).filter((e) => (e.innerText || "").trim() === lb && e.getBoundingClientRect().width > 0);
+    if (!els.length) return false;
+    els.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+    els[0].setAttribute("data-wx-opt", "1");
+    return true;
+  }, label).catch(() => false);
+  ev("source-option", { hit });
+  if (!hit) return { ok: false, why: `弹层里没有「${label}」选项` };
+  try { await page.click('[data-wx-opt="1"]', { timeout: 2500 }); }
+  catch { await page.evaluate(() => { const el = document.querySelector('[data-wx-opt="1"]'); if (el) el.click(); }); }
+  await sleep(800);
+  // 若出现声明文字输入框则填备注（如「仅供参考」）
+  if (noteText) {
+    await page.evaluate((nt) => {
+      const dlg = Array.from(document.querySelectorAll("div")).find((d) => {
+        const s = d.innerText || "";
+        const r = d.getBoundingClientRect();
+        return r.width > 250 && (s.includes("创作来源") || s.includes("声明"));
+      });
+      const scope = dlg || document;
+      for (const i of scope.querySelectorAll("input, textarea")) {
+        if (i.getBoundingClientRect().width > 0 && !(i.value || "").trim()) {
+          i.focus();
+          i.value = nt;
+          i.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+    }, noteText).catch(() => {});
+    await sleep(500);
+  }
+  // 确认（确定 / 确认，弹层范围内）
+  const okBtn = await page.evaluate(() => {
+    document.querySelectorAll("[data-wx-ok]").forEach((e) => e.removeAttribute("data-wx-ok"));
+    const dlg = Array.from(document.querySelectorAll("div")).find((d) => {
+      const s = d.innerText || "";
+      const r = d.getBoundingClientRect();
+      return r.width > 250 && (s.includes("声明类型") || s.includes("创作来源")) && s.includes("取消");
+    });
+    const scope = dlg || document;
+    for (const el of scope.querySelectorAll("button, a, .weui-desktop-btn")) {
+      const t = (el.innerText || "").trim();
+      if ((t === "确定" || t === "确认") && el.getBoundingClientRect().width > 0 && !/disabled/.test(String(el.className)) && !el.disabled) {
+        el.setAttribute("data-wx-ok", "1");
+        return t;
+      }
+    }
+    return null;
+  }).catch(() => null);
+  ev("source-ok-btn", { btn: okBtn });
+  if (!okBtn) return { ok: false, why: "找不到确认按钮" };
+  try { await page.click('[data-wx-ok="1"]', { timeout: 2500 }); }
+  catch { await page.evaluate(() => { const el = document.querySelector('[data-wx-ok="1"]'); if (el) el.click(); }); }
+  await sleep(1500);
+  // 验证行值已变成所选来源
+  const done = await page.evaluate((lb) => {
+    const rows = Array.from(document.querySelectorAll("div")).filter((d) => (d.innerText || "").startsWith("创作来源") && (d.innerText || "").length < 40 && d.getBoundingClientRect().width > 100);
+    return rows.some((r) => (r.innerText || "").includes(lb.slice(0, 4)));
+  }, label).catch(() => false);
+  ev("creation-source", { label, ok: done });
+  return { ok: done, why: done ? "" : "行值未更新" };
+}
+
 // ---------- 主流程 ----------
 
 const clicks = [];
@@ -478,6 +570,11 @@ async function main() {
       }
     }
     await stepShot(page, "05-heji");
+
+    // 6.5 创作来源（2026-12-17 用户要求：投资观点，仅供参考）
+    const srcRes = await setCreationSource(page, "投资观点，仅供参考");
+    if (!srcRes.ok) throw new Error("创作来源设置失败：" + srcRes.why);
+    await stepShot(page, "055-source");
 
     // 7. 文末插入「公众号名片」：点账号名片菜单 → 弹层 → 点公众号名 tab → 点卡片
     // 实测：点击后弹出选择账号弹层（最近使用/公众号名两个tab），点公众号名tab显示自己→点卡片→确认插入
