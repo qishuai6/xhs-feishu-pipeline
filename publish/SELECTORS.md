@@ -381,6 +381,25 @@ python3 publish.py --meta "../notes/002-50岁还在跳槽/out" --body body.txt -
 
 ---
 
+## 微信公众号「文章」实测（2026-12-08 定稿：用户确认文章为最终形态，贴图废弃）
+
+> 贴图模式结论保留在 git 历史（2026-11-08 提交）；其上传控件动态 input 无法自动化，不再使用。
+> 文章模式交互链路 2026-11-06 首测、2026-12-08 全链路 dry-run 打通（9 图+文字+封面+存草稿）。
+
+- **入口**：首页「新的创作 → 文章」新开 tab（appmsg_edit_v2）。
+- **插图（最可靠一环）**：工具栏「图片」→ 下拉展开后 `setInputFiles('input[name="file"]', N张)`
+  一次全部插入正文（静态 input + multiple；「本地上传」子项无需点）。
+- **标题**：`div.ProseMirror[data-placeholder*="标题"]` focus + insertText（≤64 字）。
+- **作者**：`input[name="author"]`（≤8 字，fill 前先 scrollIntoView）。
+- **摘要**：`textarea[name="digest"]`（≤120 字，fill 前先 scrollIntoView）。
+- **正文文字**：contenteditable 主编辑器 = [contenteditable=true] 中高度>300 的那个；
+  focus → Control+End / Meta+ArrowDown 到末尾 → Enter → insertTextParas（段落 Enter/段内 Shift+Enter）。
+- **封面（自动，card 样式与贴图封面一致）**：点「发表」打开右侧面板 → 点封面区「拖拽或选择封面」
+  → 浮层「从正文选择」→ 弹层勾第 1 个**可见** li（隐藏 li 是 0x0，必须按尺寸过滤）→「下一步」→「确认」。
+- **保存草稿**：「保存为草稿」→ 页面出现「已保存」。文章草稿发表/定时由用户在草稿箱手动操作。
+- **弹框清扫**：dismissDialogs（editor-open 后实测关掉「我知道了」引导）。
+- **坑**：首页「文章」入口可能被引导气泡拦截 → clickMarked 内置 JS 直点兜底；
+  evaluate 传字符串静默返回 {}（必须传函数）；封面 li 有隐藏模板（按 50x50 尺寸过滤）。
 ## 微信公众号「贴图」实测（2026-11-08 最终版，ego lite）
 
 - **登录**：mp.weixin.qq.com 微信扫码（选公众号身份），登录态跟 ego lite。
@@ -413,3 +432,41 @@ python3 publish.py --meta "../notes/002-50岁还在跳槽/out" --body body.txt -
   「个人观点，仅供参考」→ 弹层内「确认」。行验证含「个人观点」。
 - 三步均**容错设计**：单项失败只发 ev 告警（collection-skip / shop-miss / source-skip），
   不阻断贴图存草稿。CLI：--collection（默认"财富自由之路"）/ --no-shop / --source。
+
+## 抖音创作者中心（douyin_publish.mjs，2026-12-09 实测）
+
+- 上传页：`creator.douyin.com/creator-micro/content/upload`；视频 file input 普通 DOM
+  （accept 含 video/mp4…），`setInputFiles` 直传。
+- **上传等待陷阱**：页面有静态文案「上传中，请勿关闭页面」会骗过文本检测——busy 正则必须
+  要求百分比（`上传中…\d+%`）或「转码中」。
+- 标题：`input[placeholder*='标题']`（≤30 字，可选）；简介：大 contenteditable，
+  insertText 后**必须 Esc 关话题联想下拉**（#xx 会触发面板，不关会挡点击）。
+- 上传区点击后残留引导弹窗「视频预览功能/我知道了」：文字清扫即可（safe 词表）。
+- 底部按钮：`发布` + `暂存离开`（=存草稿）。页面滚动在**内层容器**，window.scrollY=0；
+  滚动用 mouse.wheel，滚到底后取 AX/DOM 实时坐标点击。
+- 定时：**radio 组**「立即发布/定时发布」（class radio-native-*，JS click 稳）；
+  选中后出现 `input[placeholder='日期和时间']`（文本框，fill "YYYY-MM-DD HH:MM" + Enter，
+  回读 value 验证）。面板可能保持展开——Esc+点空白收起再点提交。
+- 内容管理回读：`/creator-micro/content/manage`，卡片文本含描述片段+「定时发布」+时间。
+- 注意：账号默认开「同时发布到今日头条」（记住的选择），流水线不代改账号设置。
+
+## 视频号助手（channels_publish.mjs，2026-12-09 实测）
+
+- **整个表单在 wujie 微前端的 shadow DOM 里**：body.innerText 近空、querySelectorAll 全瞎；
+  唯一通道 = CDP AX 树（`Accessibility.getFullAXTree` → `DOM.getBoxModel`）+ 真实鼠标坐标。
+  视口须 `Page.setDeviceMetricsOverride` 1440x1100（窗口窄时「发表视频」按钮在 x≈1281 被裁）。
+- 入口：首页 AX 名「发表视频」按钮 → `/platform/post/create`（直连路由内容不渲染）。
+  左侧第二个图标 (44,204) 的子菜单「视频」通向内容管理列表，不是发表页。
+- 上传：页面无可 set 的 file input（shadow），**点上传区固定坐标 (390,400) +
+  `page.waitForFileChooser` 拦截**。就绪信号 = AX 里「支持上传」按钮消失（连续两轮）。
+- 描述/短标题（wujie 深层焦点路径）：点短标题 (953,563) → 深层 focus 进 `input.weui-desktop-form__input`
+  → **Shift+Tab** 跳到描述编辑器 `DIV.input-editor` → keyboard.insertText。
+  回读写 `document.activeElement.shadowRoot.activeElement` 的 value/innerText。
+- 话题：描述里纯文本 `#xxx ` 会被视频号自动识别成话题链接（截图已验证变蓝）。
+- 定时：滚到底（mouse.wheel）→ AX 拿「定时」文本的 y（x 坐标是 -139890 不可用）→ 点
+  (769, y) 圆圈。时间面板：日期格 = link（列=星期几，首列日 x=713 步进 32）；面板时间框
+  固定坐标 (828,1055)，**可编辑文本**：Meta+A 全选 → type "HH:MM" → Enter；无确定按钮，
+  点面板外即应用。主输入框回读用 AX node 的 value 字段。
+- 底部按钮：`保存草稿` / `手机预览` / `发表`（radio 定时下按钮文案不变，仍是「发表」）。
+  滚动必须 mouse.wheel（window.scrollY 恒 0），滚到 y<1070 再点。
+- 草稿箱回读：首页子菜单 → 草稿箱 → `/platform/post/draftListManager`，卡片含描述文本。

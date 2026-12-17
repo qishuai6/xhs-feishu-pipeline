@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""微信公众号「贴图」发布器（ego lite 浏览器版）。
+"""微信公众号「文章」发布器（ego lite 浏览器版，2026-12-08 定稿）。
 
-流程：新建贴图 → 图片上传（首张直传+后续入素材库勾选）→ 标题(≤20字) + 描述(≤1000字)
-→ 保存草稿。按用户需求：填好即存草稿，不自动发表（公众号每天仅 1 次群发额度）。
+流程：新建文章 → 卡片图一次插入正文 + 正文文字 → 标题(≤64)/作者/摘要(≤120)
+→ 封面自动从正文第 1 张选择（card 封面样式）→ 保存草稿。发表动作留给用户（每天仅 1 次群发额度）。
 
 用法（一般由 make.py --platform wechat 调用）：
     python3 wechat_publish.py --images ../notes/xxx/out --title 标题 \
-        --digest 描述 [--draft | --dry-run]"2026-11-06 19:00" | --draft | --dry-run]
+        --digest 摘要 --body 正文文字 [--draft | --dry-run]
 """
 
 import argparse
@@ -25,8 +25,8 @@ from publish import normalize_title, parse_schedule, resolve_images, validate_sc
 DRIVER = PUBLISH_DIR / "wechat_publish.mjs"
 LOGS_DIR = PUBLISH_DIR / "logs"
 RUN_TIMEOUT = 15 * 60
-MAX_TITLE = 20          # 贴图模式标题上限（同小红书）
-MAX_DIGEST = 1000        # 贴图描述上限
+MAX_TITLE = 64          # 文章模式标题上限（沿用流水线打磨好的 ≤20 字标题，也兼容更长）
+MAX_DIGEST = 120         # 摘要上限（转发卡片展示）
 
 
 def run_ego(cfg):
@@ -76,16 +76,15 @@ def main():
     ap.add_argument("--images", required=True, help="图片目录 / 逗号分隔 / 通配符")
     ap.add_argument("--title", required=True, help="标题（≤64 字）")
     ap.add_argument("--digest", default="", help="摘要（≤120 字，转发卡片展示；不填抓正文开头）")
-    ap.add_argument("--author", default="署名", help="兼容参数：贴图模式无作者字段，忽略")
+    ap.add_argument("--body", default="", help="文章正文文字（追加在卡片图之后；不填=纯图文章）")
+    ap.add_argument("--author", default="七帅", help="作者名（≤8 字）")
     ap.add_argument("--schedule", default=None, help="定时发表 \"YYYY-MM-DD HH:MM\"（5分钟后~7天内）")
     ap.add_argument("--draft", action="store_true", help="只保存草稿（默认）")
     ap.add_argument("--dry-run", action="store_true", help="填好+保存草稿，不点任何发表按钮")
-    ap.add_argument("--collection", default="财富自由之路", help="加入合集（传空串跳过）")
-    ap.add_argument("--no-shop", action="store_true", help="不挂小店带货商品（默认随机挂一件）")
-    ap.add_argument("--source", default="个人观点，仅供参考", help="创作来源声明（传空串跳过）")
     args = ap.parse_args()
 
     images = resolve_images(args.images, str(PUBLISH_DIR))
+    body_text = (args.body or "").strip()
     # 复制到临时目录并加唯一前缀：素材库按文件名勾选，必须避免与历史图同名
     import shutil
     up_dir = Path("/tmp") / ("wx-upload-" + datetime.datetime.now().strftime("%Y%m%d%H%M%S"))
@@ -100,8 +99,7 @@ def main():
     digest = (args.digest or "")[:MAX_DIGEST]
 
     if args.schedule:
-        raise SystemExit("❌ 贴图模式当前只支持「填好+存草稿」，不支持自动定时发表。\n"
-                         "   （公众号每天仅 1 次群发额度，定时请到草稿箱手动操作；需要自动定时时说一声）")
+        raise SystemExit("❌ 文章模式当前为「填好+存草稿」；公众号发表/定时请到草稿箱手动操作。")
     mode = "dry-run" if args.dry_run else "draft"
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -112,9 +110,7 @@ def main():
         "title": title,
         "digest": digest,
         "author": args.author[:8],
-        "collection": args.collection,
-        "shop": not args.no_shop,
-        "source_label": args.source,
+        "body": body_text,
         "logs_dir": str(LOGS_DIR),
         "stamp": stamp,
     }
