@@ -77,7 +77,9 @@ def main():
     ap.add_argument("--title", required=True, help="标题（≤64 字）")
     ap.add_argument("--digest", default="", help="摘要（≤120 字，转发卡片展示；不填抓正文开头）")
     ap.add_argument("--body", default="", help="文章正文文字（追加在卡片图之后；不填=纯图文章）")
-    ap.add_argument("--author", default="七帅", help="作者名（≤8 字）")
+    ap.add_argument("--author", default="署名", help="作者名（≤8 字）")
+    ap.add_argument("--account-name", default="示例号", help="公众号名片用的账号名（示例）")
+    ap.add_argument("--collection", default="长期主义", help="加入合集（文章模式）")
     ap.add_argument("--schedule", default=None, help="定时发表 \"YYYY-MM-DD HH:MM\"（5分钟后~7天内）")
     ap.add_argument("--draft", action="store_true", help="只保存草稿（默认）")
     ap.add_argument("--dry-run", action="store_true", help="填好+保存草稿，不点任何发表按钮")
@@ -110,6 +112,8 @@ def main():
         "title": title,
         "digest": digest,
         "author": args.author[:8],
+        "account_name": args.account_name,
+        "collection": args.collection,
         "body": body_text,
         "logs_dir": str(LOGS_DIR),
         "stamp": stamp,
@@ -140,7 +144,7 @@ def main():
     if not result.get("ok"):
         print("\n❌ 失败（步骤 %s）：%s" % (result.get("error_step"), result.get("error")))
         return 1
-    print("\n✓ 贴图已填好并保存草稿（未点任何发表按钮）。")
+    print("\n✓ 文章已填好并保存草稿（未点任何发表按钮）。")
     print("  到 mp.weixin.qq.com → 内容管理 → 草稿 检查，由你决定何时发表。")
     return 0
 

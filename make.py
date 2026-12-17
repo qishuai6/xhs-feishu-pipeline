@@ -193,21 +193,22 @@ def main():
         sys.exit("✗ note.json 里没有 body（小红书正文），无法填草稿")
 
     if args.platform == "wechat":
-        # 贴图模式：填好 + 存草稿（公众号每天仅 1 次群发额度，发表动作留给用户）
+        # 文章模式（2026-12-08 定稿）：卡片图插入正文 + 全文文字 + 自动封面，存草稿（每天仅 1 次群发额度，发表留给用户）
         cmdp = [
             PY, str(BASE / "publish" / "wechat_publish.py"),
             "--images", str(out_dir),
             "--title", title,
-            "--digest", body.strip()[:1000],
+            "--digest", body.strip()[:120],
+            "--body", body,
         ]
         if args.dry_run:
             cmdp.append("--dry-run")
-        print("\n▶ 公众号贴图（填好 + 保存草稿）…")
+        print("\n▶ 公众号文章（卡片图+全文+封面，填好+保存草稿）…")
         if args.schedule:
-            print(f"  ℹ️ 贴图模式不自动发表；如需定时 {schedule_time}，到草稿箱手动设置")
+            print("  ℹ️ 文章模式：填好+存草稿；发表/定时到草稿箱手动操作")
         rp = subprocess.run(cmdp, text=True)
         if rp.returncode != 0:
-            sys.exit("✗ 公众号贴图失败，看上面的报错和 publish/logs/ 里的截图")
+            sys.exit("✗ 公众号文章失败，看上面的报错和 publish/logs/ 里的截图")
         return
 
     if args.schedule:
