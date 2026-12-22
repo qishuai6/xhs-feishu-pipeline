@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """微信公众号「文章」发布器（ego lite 浏览器版，2026-12-08 定稿）。
 
-流程：新建文章 → 卡片图一次插入正文 + 正文文字 → 标题(≤64)/作者/摘要(≤120)
-→ 封面自动从正文第 1 张选择（card 封面样式）→ 保存草稿。发表动作留给用户（每天仅 1 次群发额度）。
+流程：新建文章 → 正文纯文字 → 标题(≤64)/作者/摘要(≤120) → 横版封面(2.35:1)
+→ 原创声明 → 合集 → 创作来源 → 文末公众号名片 → 文末小程序卡片 → 保存草稿。
+发表动作留给用户（每天仅 1 次群发额度）。
 
 用法（一般由 make.py --platform wechat 调用）：
     python3 wechat_publish.py --images ../notes/xxx/out --title 标题 \
@@ -80,6 +81,17 @@ def main():
     ap.add_argument("--author", default="署名", help="作者名（≤8 字）")
     ap.add_argument("--account-name", default="示例号", help="公众号名片用的账号名（示例）")
     ap.add_argument("--collection", default="长期主义", help="加入合集（文章模式）")
+    ap.add_argument("--miniprogram-link",
+                    default="#小程序://小报童/7PesLREwLsEVVXy",
+                    help="文末小程序链接（默认：小报童投递·标普纳指QDII投资参谋）")
+    ap.add_argument("--miniprogram-title",
+                    default="打工人的标普纳指 QDII 投资参谋",
+                    help="小程序卡片标题（≤20 字）")
+    ap.add_argument("--miniprogram-image",
+                    default=str(PUBLISH_DIR / "assets" / "miniprogram-xiaobot.jpg"),
+                    help="小程序卡片图（5:4，默认 assets/miniprogram-xiaobot.jpg）")
+    ap.add_argument("--no-miniprogram", action="store_true",
+                    help="不插入小程序卡片（默认每篇都插）")
     ap.add_argument("--schedule", default=None, help="定时发表 \"YYYY-MM-DD HH:MM\"（5分钟后~7天内）")
     ap.add_argument("--draft", action="store_true", help="只保存草稿（默认）")
     ap.add_argument("--dry-run", action="store_true", help="填好+保存草稿，不点任何发表按钮")
@@ -115,12 +127,15 @@ def main():
         "account_name": args.account_name,
         "collection": args.collection,
         "body": body_text,
+        "miniprogram_link": "" if args.no_miniprogram else args.miniprogram_link,
+        "miniprogram_title": args.miniprogram_title,
+        "miniprogram_image": args.miniprogram_image,
         "logs_dir": str(LOGS_DIR),
         "stamp": stamp,
     }
     print("=" * 60)
-    print("公众号贴图：%d 图 / 标题 %d 字 / 描述 %d 字 / 模式 %s"
-          % (len(images), len(title), len(digest), mode))
+    print("公众号文章：封面 %d 图 / 标题 %d 字 / 描述 %d 字 / 小程序 %s / 模式 %s"
+          % (len(images), len(title), len(digest), "开" if cfg["miniprogram_link"] else "关", mode))
     print("=" * 60)
 
     result = run_ego(cfg)
@@ -128,7 +143,7 @@ def main():
     report = {
         "stamp": stamp, "engine": "ego-browser", "platform": "wechat",
         "space": cfg["space_name"], "result": result.get("result"), "ok": result.get("ok"),
-        "meta": {k: cfg[k] for k in ("mode", "title", "digest", "author")},
+        "meta": {k: cfg[k] for k in ("mode", "title", "digest", "author")} | {"miniprogram_title": cfg["miniprogram_title"] if cfg["miniprogram_link"] else ""},
         "images": [Path(p).name for p in images],
         "clicks": result.get("clicks", []),
         "verify": result.get("verify"),

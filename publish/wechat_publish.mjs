@@ -5,6 +5,8 @@
 //   2) 合集「长期主义」（侧面板 合集/未添加 → 值文字点击 → 下拉选 → 确认）
 //   3) 文末插入「账号名片」（工具栏更多菜单，光标需在正文末尾）
 //   4) 正文纯文字，不插贴图内容图片
+// 2026-12-22 增补（用户要求）：
+//   5) 文末插入小程序卡片「小报童投递 · 打工人的标普纳指 QDII 投资参谋」（每篇文章都带）
 // 全部交互为实测路径，见 SELECTORS.md 微信节。
 // 注意：page.evaluate 必须传函数（传字符串静默返回 {}）；被遮挡元素用 focus / JS 直点兜底。
 
@@ -589,27 +591,35 @@ async function main() {
     await sleep(400);
     await page.keyboard.press("Enter");
     await sleep(200);
-    // 打开工具栏更多菜单
-    await page.evaluate(() => {
-      document.querySelectorAll("[data-wx-more]").forEach((e) => e.removeAttribute("data-wx-more"));
-      const li = document.querySelector("li.tpl_item_dropdown.jsInsertIcon.more");
-      if (li) { li.setAttribute("data-wx-more", "1"); li.click(); }
-    });
-    await sleep(1200);
-    // 点「账号名片」菜单项
-    await page.evaluate(() => {
-      document.querySelectorAll("[data-wx-mp]").forEach(e => e.removeAttribute("data-wx-mp"));
-      const items = Array.from(document.querySelectorAll("li.tpl_dropdown_menu_item"))
-        .filter(e => (e.innerText || "").trim() === "账号名片" && e.getBoundingClientRect().width > 0);
-      if (items.length) { items[0].setAttribute("data-wx-mp", "1"); items[0].click(); }
-    });
-    await sleep(2500);
     // 弹层「插入账号名片」打开 → 搜索框输入账号名 → 等结果出现 → 点结果 → 名片入正文
     const searchInput = 'input[placeholder="请输入账号名称或账号ID"]';
+    // 2026-12-22 修复：JS .click() 点菜单项偶发不生效（12-21/12-22 两次失败判例）→
+    // 真实鼠标点击 + 最多重试 3 次（重开更多菜单）
     let searchReady = false;
-    for (let t = 0; t < 5 && !searchReady; t++) {
+    for (let attempt = 0; attempt < 3 && !searchReady; attempt++) {
+      const morePt = await page.evaluate(() => {
+        const li = document.querySelector("li.tpl_item_dropdown.jsInsertIcon.more, li#editor_showmore");
+        if (!li) return null;
+        const r = li.getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      if (!morePt) break;
+      await page.mouse.click(morePt[0], morePt[1]).catch(() => {});
+      await sleep(1200);
+      const itemPt = await page.evaluate(() => {
+        document.querySelectorAll("[data-wx-mp]").forEach(e => e.removeAttribute("data-wx-mp"));
+        const items = Array.from(document.querySelectorAll("li.tpl_dropdown_menu_item"))
+          .filter(e => (e.innerText || "").trim() === "账号名片" && e.getBoundingClientRect().width > 0);
+        if (!items.length) return null;
+        items[0].setAttribute("data-wx-mp", "1");
+        const r = items[0].getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      if (itemPt) await page.mouse.click(itemPt[0], itemPt[1]).catch(() => {});
+      await sleep(2500);
       searchReady = await page.evaluate((s2) => !!document.querySelector(s2), searchInput).catch(() => false);
-      if (!searchReady) await sleep(1000);
+      ev("mingpian-attempt", { attempt, opened: searchReady, morePt: !!morePt, itemPt: !!itemPt });
+      if (!searchReady) { await page.keyboard.press("Escape").catch(() => {}); await sleep(600); }
     }
     ev("mingpian-dialog", { searchReady });
     if (!searchReady) throw new Error("插入账号名片弹层没打开");
@@ -688,6 +698,141 @@ async function main() {
     clicks.push({ purpose: "文末插入公众号名片", text: "账号名片", ok: cardIn });
     await stepShot(page, "06-mingpian");
 
+    // 7.5 文末插入小程序卡片（2026-12-22 用户要求：每篇文章都带「小报童投递 · 打工人的标普纳指 QDII 投资参谋」）
+    // 链路：光标到文末 → 工具栏「小程序」→ 填小程序链接 → 选「小程序卡片」→ 填卡片标题 → 上传卡片图（5:4）→ 确定
+    if (CONFIG.miniprogram_link) {
+      await page.evaluate(() => {
+        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
+          .find((e) => e.getBoundingClientRect().height > 300);
+        if (ed) ed.focus();
+      }).catch(() => {});
+      await sleep(300);
+      await page.keyboard.press("Control+End").catch(() => {});
+      await page.keyboard.press("Meta+ArrowDown").catch(() => {});
+      await sleep(300);
+      await page.keyboard.press("Enter").catch(() => {});
+      await sleep(300);
+      // 点工具栏「小程序」
+      const miniBtnPt = await page.evaluate(() => {
+        const els = Array.from(document.querySelectorAll("li.tpl_item, a, button, span"))
+          .filter((e) => (e.innerText || "").trim() === "小程序"
+            && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().y < 120);
+        if (!els.length) return null;
+        els.sort((a, b) => a.getBoundingClientRect().width * a.getBoundingClientRect().height - b.getBoundingClientRect().width * b.getBoundingClientRect().height);
+        const r = els[0].getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      ev("miniprogram-toolbar", { found: !!miniBtnPt });
+      if (!miniBtnPt) throw new Error("工具栏没找到「小程序」按钮");
+      await page.mouse.click(miniBtnPt[0], miniBtnPt[1]).catch(() => {});
+      await sleep(2500);
+      // 等「插入小程序」对话框
+      let dlgReady = false;
+      for (let t = 0; t < 6 && !dlgReady; t++) {
+        dlgReady = await page.evaluate(() => {
+          const d = Array.from(document.querySelectorAll("div.weui-desktop-dialog"))
+            .find((x) => (x.innerText || "").includes("插入小程序") && x.getBoundingClientRect().width > 0);
+          if (!d) return false;
+          d.setAttribute("data-wx-minidlg", "1");
+          return true;
+        }).catch(() => false);
+        if (!dlgReady) await sleep(1000);
+      }
+      ev("miniprogram-dialog", { open: dlgReady });
+      if (!dlgReady) throw new Error("插入小程序对话框没打开");
+      // 填「小程序链接」
+      const linkSel = 'div[data-wx-minidlg="1"] input[placeholder*="微信打开小程序"]';
+      await page.click(linkSel, { timeout: 3000 }).catch(() => {});
+      await page.keyboard.insertText(CONFIG.miniprogram_link).catch(() => {});
+      await sleep(2000);
+      // 选展示方式「小程序卡片」
+      const cardPt = await page.evaluate(() => {
+        const d = document.querySelector('[data-wx-minidlg="1"]');
+        if (!d) return null;
+        const lbl = Array.from(d.querySelectorAll("label"))
+          .find((e) => (e.innerText || "").trim() === "小程序卡片" && e.getBoundingClientRect().width > 0);
+        if (!lbl) return null;
+        const r = lbl.getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      if (!cardPt) throw new Error("对话框里没找到「小程序卡片」选项");
+      await page.mouse.click(cardPt[0], cardPt[1]).catch(() => {});
+      await sleep(2000);
+      // 填「卡片标题」（卡片模式下的 maxlength=20 输入框）
+      const titleFilled = await page.evaluate((ttl) => {
+        const d = document.querySelector('[data-wx-minidlg="1"]');
+        if (!d) return false;
+        const inp = Array.from(d.querySelectorAll("input"))
+          .find((i) => i.getAttribute("maxlength") === "20" && i.getBoundingClientRect().width > 0);
+        if (!inp) return false;
+        inp.focus();
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        setter.call(inp, ttl);
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+        return true;
+      }, CONFIG.miniprogram_title).catch(() => false);
+      ev("miniprogram-title", { filled: titleFilled });
+      if (!titleFilled) throw new Error("对话框里没找到卡片标题输入框");
+      // 上传卡片图（5:4）
+      const chooserP = page.waitForFileChooser({ timeout: 8000 }).catch(() => null);
+      const upPt = await page.evaluate(() => {
+        const d = document.querySelector('[data-wx-minidlg="1"]');
+        if (!d) return null;
+        const a = Array.from(d.querySelectorAll("a, button, .weui-desktop-btn"))
+          .find((e) => (e.innerText || "").trim() === "上传图片" && e.getBoundingClientRect().width > 0);
+        if (!a) return null;
+        const r = a.getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      ev("miniprogram-upload-btn", { found: !!upPt });
+      if (upPt) {
+        await page.mouse.click(upPt[0], upPt[1]).catch(() => {});
+        const chooser = await chooserP;
+        if (chooser) await chooser.setFiles([CONFIG.miniprogram_image]).catch(() => {});
+        let previewOk = false;
+        for (let t = 0; t < 10 && !previewOk; t++) {
+          await sleep(1200);
+          previewOk = await page.evaluate(() => {
+            const d = document.querySelector('[data-wx-minidlg="1"]');
+            if (!d) return false;
+            return Array.from(d.querySelectorAll("img")).some((i) => {
+              const r = i.getBoundingClientRect();
+              return r.width > 80 && r.height > 50 && (i.src || "").includes("mmbiz");
+            });
+          }).catch(() => false);
+        }
+        ev("miniprogram-image", { previewOk });
+        if (!previewOk) throw new Error("卡片图上传后没出现预览");
+      }
+      // 点「确定」
+      const okPt = await page.evaluate(() => {
+        const d = document.querySelector('[data-wx-minidlg="1"]');
+        if (!d) return null;
+        const b = Array.from(d.querySelectorAll("button, a"))
+          .find((e) => (e.innerText || "").trim() === "确定" && e.getBoundingClientRect().width > 0);
+        if (!b) return null;
+        const r = b.getBoundingClientRect();
+        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+      }).catch(() => null);
+      if (!okPt) throw new Error("对话框里没找到确定按钮");
+      await page.mouse.click(okPt[0], okPt[1]).catch(() => {});
+      await sleep(3000);
+      // 验证编辑器里出现小程序卡片
+      const miniIn = await page.evaluate(() => {
+        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
+          .find((e) => e.getBoundingClientRect().height > 300);
+        const scope = ed || document;
+        const m = scope.querySelector("mp-common-miniprogram");
+        return m ? { ok: true, title: m.getAttribute("data-miniprogram-title") || "",
+                     appid: m.getAttribute("data-miniprogram-appid") || "" } : { ok: false };
+      }).catch(() => ({ ok: false }));
+      ev("miniprogram-inserted", miniIn);
+      if (!miniIn.ok) throw new Error("小程序卡片没有插入正文");
+      await stepShot(page, "065-miniprogram");
+      clicks.push({ purpose: "文末插入小程序", text: "小程序卡片", ok: miniIn.ok });
+    }
+
     // 8. 保存草稿（dry-run / draft 同行为：只保存，绝不点发表）
     await dismissDialogs(page, "before-save");
     await clickMarked(page, "保存为草稿", "保存草稿");
@@ -699,7 +844,7 @@ async function main() {
 
     result.ok = saved && !!filled.title;
     result.result = saved ? "draft-ok" : "draft-unverified";
-    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+文末账号名片），未点任何发表按钮";
+    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+文末账号名片+文末小程序卡片），未点任何发表按钮";
     console.log("EGO_RESULT " + JSON.stringify(result));
     await task.finish({ keep: [] });
   } catch (e) {
