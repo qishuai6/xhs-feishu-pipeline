@@ -3,8 +3,7 @@
 """微信公众号「文章」发布器（ego lite 浏览器版，2026-12-08 定稿）。
 
 流程：新建文章 → 正文纯文字 → 标题(≤64)/作者/摘要(≤120) → 横版封面(2.35:1)
-→ 原创声明 → 合集 → 创作来源 → 原文链接 → 文末公众号名片 → 文末小程序卡片
-→ 文末结尾文字 → 保存草稿。
+→ 原创声明 → 合集 → 创作来源 → 原文链接 → 文末小程序卡片 → 文末结尾文字 → 保存草稿。
 发表动作留给用户（每天仅 1 次群发额度）。
 
 用法（一般由 make.py --platform wechat 调用）：
@@ -80,7 +79,6 @@ def main():
     ap.add_argument("--digest", default="", help="摘要（≤120 字，转发卡片展示；不填抓正文开头）")
     ap.add_argument("--body", default="", help="文章正文文字（追加在卡片图之后；不填=纯图文章）")
     ap.add_argument("--author", default="署名", help="作者名（≤8 字）")
-    ap.add_argument("--account-name", default="示例号", help="公众号名片用的账号名（示例）")
     ap.add_argument("--collection", default="长期主义", help="加入合集（文章模式）")
     ap.add_argument("--miniprogram-link",
                     default="#小程序://小报童/7PesLREwLsEVVXy",
@@ -131,7 +129,6 @@ def main():
         "title": title,
         "digest": digest,
         "author": args.author[:8],
-        "account_name": args.account_name,
         "collection": args.collection,
         "body": body_text,
         "miniprogram_link": "" if args.no_miniprogram else args.miniprogram_link,

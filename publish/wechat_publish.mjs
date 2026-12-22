@@ -1,12 +1,13 @@
 // wechat_publish.mjs — 微信公众号「文章」发布驱动（ego lite，由 wechat_publish.py 注入 CONFIG）
 //
-// 2026-12-08 用户定稿文章模式；2026-12-16 增补四项（用户要求）：
-//   1) 原创声明（发表面板 → 原创 未声明 → 文字原创 + 作者 → 确定）
-//   2) 合集「长期主义」（侧面板 合集/未添加 → 值文字点击 → 下拉选 → 确认）
-//   3) 文末插入「账号名片」（工具栏更多菜单，光标需在正文末尾）
-//   4) 正文纯文字，不插贴图内容图片
+// 2026-12-08 用户定稿文章模式；2026-12-16 增补（用户要求）：
+//   1) 原创声明（原创 未声明 → 文字原创 + 作者 → 确认）
+//   2) 合集「长期主义」
+//   3) 正文纯文字，不插贴图内容图片
 // 2026-12-22 增补（用户要求）：
-//   5) 文末插入小程序卡片「小报童投递 · 打工人的标普纳指 QDII 投资参谋」（每篇文章都带）
+//   4) 文末插入小程序卡片「小报童投递 · 打工人的标普纳指 QDII 投资参谋」（每篇文章都带）
+//   5) 原文链接（小报童知识库）+ 文末结尾文字「👇点击原文购买小报童知识库。」
+//   6) 去掉文末「公众号名片」（2026-12-22 用户要求）
 // 全部交互为实测路径，见 SELECTORS.md 微信节。
 // 注意：page.evaluate 必须传函数（传字符串静默返回 {}）；被遮挡元素用 focus / JS 直点兜底。
 
@@ -578,126 +579,6 @@ async function main() {
     if (!srcRes.ok) throw new Error("创作来源设置失败：" + srcRes.why);
     await stepShot(page, "055-source");
 
-    // 7. 文末插入「公众号名片」：点账号名片菜单 → 弹层 → 点公众号名 tab → 点卡片
-    // 实测：点击后弹出选择账号弹层（最近使用/公众号名两个tab），点公众号名tab显示自己→点卡片→确认插入
-    await page.evaluate(() => {
-      const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
-        .find((e) => e.getBoundingClientRect().height > 300);
-      if (ed) { ed.focus(); }
-    }).catch(() => {});
-    await sleep(300);
-    await page.keyboard.press("Control+End").catch(() => {});
-    await page.keyboard.press("Meta+ArrowDown").catch(() => {});
-    await sleep(400);
-    await page.keyboard.press("Enter");
-    await sleep(200);
-    // 弹层「插入账号名片」打开 → 搜索框输入账号名 → 等结果出现 → 点结果 → 名片入正文
-    const searchInput = 'input[placeholder="请输入账号名称或账号ID"]';
-    // 2026-12-22 修复：JS .click() 点菜单项偶发不生效（12-21/12-22 两次失败判例）→
-    // 真实鼠标点击 + 最多重试 3 次（重开更多菜单）
-    let searchReady = false;
-    for (let attempt = 0; attempt < 3 && !searchReady; attempt++) {
-      const morePt = await page.evaluate(() => {
-        const li = document.querySelector("li.tpl_item_dropdown.jsInsertIcon.more, li#editor_showmore");
-        if (!li) return null;
-        const r = li.getBoundingClientRect();
-        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
-      }).catch(() => null);
-      if (!morePt) break;
-      await page.mouse.click(morePt[0], morePt[1]).catch(() => {});
-      await sleep(1200);
-      const itemPt = await page.evaluate(() => {
-        document.querySelectorAll("[data-wx-mp]").forEach(e => e.removeAttribute("data-wx-mp"));
-        const items = Array.from(document.querySelectorAll("li.tpl_dropdown_menu_item"))
-          .filter(e => (e.innerText || "").trim() === "账号名片" && e.getBoundingClientRect().width > 0);
-        if (!items.length) return null;
-        items[0].setAttribute("data-wx-mp", "1");
-        const r = items[0].getBoundingClientRect();
-        return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
-      }).catch(() => null);
-      if (itemPt) await page.mouse.click(itemPt[0], itemPt[1]).catch(() => {});
-      await sleep(2500);
-      searchReady = await page.evaluate((s2) => !!document.querySelector(s2), searchInput).catch(() => false);
-      ev("mingpian-attempt", { attempt, opened: searchReady, morePt: !!morePt, itemPt: !!itemPt });
-      if (!searchReady) { await page.keyboard.press("Escape").catch(() => {}); await sleep(600); }
-    }
-    ev("mingpian-dialog", { searchReady });
-    if (!searchReady) throw new Error("插入账号名片弹层没打开");
-    // 搜索
-    await page.fill(searchInput, CONFIG.account_name).catch(() => {});
-    await sleep(800);
-    await page.keyboard.press("Enter").catch(() => {});
-    // 等搜索结果卡片出现（异步加载，轮询 ~12s）。卡片 = 含账号名 + 高 60~220px + 宽≥200px；
-    // 顶部同名 tab 只有 22px 高 56px 宽，不会误中（曾因此点到 tab 导致卡片没选中）
-    const resHit = await (async () => {
-      for (let t = 0; t < 10; t++) {
-        const hit = await page.evaluate((nm) => {
-          const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog"))
-            .find(d => (d.innerText || "").includes("插入账号名片"));
-          const scope = dlg || document;
-          document.querySelectorAll("[data-wx-res]").forEach(e => e.removeAttribute("data-wx-res"));
-          let best = null;
-          for (const el of scope.querySelectorAll("div, li, a")) {
-            const s = (el.innerText || "").trim();
-            if (!s.includes(nm) || s.length > 120) continue;
-            const r = el.getBoundingClientRect();
-            if (r.width < 200 || r.height < 60 || r.height > 220) continue;
-            if (!best || r.width * r.height < best.w * best.h) best = { el, w: r.width, h: r.height };
-          }
-          if (best) { best.el.setAttribute("data-wx-res", "1"); return true; }
-          return false;
-        }, CONFIG.account_name).catch(() => false);
-        if (hit) return true;
-        await sleep(1200);
-      }
-      return false;
-    })();
-    ev("mingpian-result", { hit: resHit });
-    if (!resHit) throw new Error(`搜索 "${CONFIG.account_name}" 无结果`);
-    try { await page.click('[data-wx-res="1"]', { timeout: 2500 }); }
-    catch {
-      // 卡片内 <strong> 等子元素拦截 pointer events 时，退回坐标点击（事件冒泡到卡片）
-      const pt = await page.evaluate(() => {
-        const el = document.querySelector('[data-wx-res="1"]');
-        if (!el) return null;
-        el.scrollIntoView({ block: "center" });
-        const r = el.getBoundingClientRect();
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-      }).catch(() => null);
-      if (pt) await page.mouse.click(pt.x, pt.y).catch(() => {});
-    }
-    await sleep(1500);
-    // 选中卡片后底部「插入」按钮由灰变绿，等它可点再点（漏点 = 名片不入正文）
-    const insertSel = () => page.evaluate(() => {
-      const b = Array.from(document.querySelectorAll(
-        ".weui-desktop-dialog button, .weui-desktop-dialog .weui-desktop-btn"))
-        .find(x => (x.innerText || "").trim() === "插入" && x.getBoundingClientRect().width > 0);
-      if (!b) return false;
-      if (b.disabled || /disabled/.test(b.className) || b.getAttribute("aria-disabled") === "true") return false;
-      b.setAttribute("data-wx-insert", "1");
-      return true;
-    }).catch(() => false);
-    let insertReady = false;
-    for (let t = 0; t < 8 && !insertReady; t++) {
-      insertReady = await insertSel();
-      if (!insertReady) await sleep(1000);
-    }
-    ev("mingpian-insert-btn", { ready: insertReady });
-    if (insertReady) {
-      await page.click('[data-wx-insert="1"]').catch(() => {});
-      await sleep(3000);
-    }
-    // 验证名片卡入正文
-    const cardIn = await page.evaluate(() => {
-      const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
-        .find((e) => e.getBoundingClientRect().height > 300);
-      const scope = ed || document;
-      return !!scope.querySelector("mp-common-profile, .appmsg_account, [data-pluginname=mpprofile]");
-    }).catch(() => false);
-    ev("mingpian-inserted", { cardInBody: cardIn });
-    clicks.push({ purpose: "文末插入公众号名片", text: "账号名片", ok: cardIn });
-    await stepShot(page, "06-mingpian");
-
     // 7.5 文末插入小程序卡片（2026-12-22 用户要求：每篇文章都带「小报童投递 · 打工人的标普纳指 QDII 投资参谋」）
     // 链路：光标到文末 → 工具栏「小程序」→ 填小程序链接 → 选「小程序卡片」→ 填卡片标题 → 上传卡片图（5:4）→ 确定
     if (CONFIG.miniprogram_link) {
@@ -942,7 +823,7 @@ async function main() {
 
     result.ok = saved && !!filled.title;
     result.result = saved ? "draft-ok" : "draft-unverified";
-    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+原文链接+文末账号名片+文末小程序卡片+结尾文字），未点任何发表按钮";
+    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+原文链接+文末小程序卡片+结尾文字，无公众号名片），未点任何发表按钮";
     console.log("EGO_RESULT " + JSON.stringify(result));
     await task.finish({ keep: [] });
   } catch (e) {
