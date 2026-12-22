@@ -698,16 +698,20 @@ async function main() {
       }).catch(() => null);
       if (!okPt) throw new Error("对话框里没找到确定按钮");
       await page.mouse.click(okPt[0], okPt[1]).catch(() => {});
-      await sleep(3000);
-      // 验证编辑器里出现小程序卡片
-      const miniIn = await page.evaluate(() => {
-        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
-          .find((e) => e.getBoundingClientRect().height > 300);
-        const scope = ed || document;
-        const m = scope.querySelector("mp-common-miniprogram");
-        return m ? { ok: true, title: m.getAttribute("data-miniprogram-title") || "",
-                     appid: m.getAttribute("data-miniprogram-appid") || "" } : { ok: false };
-      }).catch(() => ({ ok: false }));
+      // 点确定后按钮有加载 spinner，插入完成前编辑器里还没出现 mp-common-miniprogram
+      // （2026-12-22 15:14 判例：固定 sleep 3s 不够误判失败）→ 轮询等待最多 20s
+      let miniIn = { ok: false };
+      for (let t = 0; t < 20 && !miniIn.ok; t++) {
+        await sleep(1000);
+        miniIn = await page.evaluate(() => {
+          const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
+            .find((e) => e.getBoundingClientRect().height > 300);
+          const scope = ed || document;
+          const m = scope.querySelector("mp-common-miniprogram");
+          return m ? { ok: true, title: m.getAttribute("data-miniprogram-title") || "",
+                       appid: m.getAttribute("data-miniprogram-appid") || "" } : { ok: false };
+        }).catch(() => ({ ok: false }));
+      }
       ev("miniprogram-inserted", miniIn);
       if (!miniIn.ok) throw new Error("小程序卡片没有插入正文");
       await stepShot(page, "065-miniprogram");
