@@ -833,6 +833,104 @@ async function main() {
       clicks.push({ purpose: "文末插入小程序", text: "小程序卡片", ok: miniIn.ok });
     }
 
+    // 7.6 原文链接（2026-12-22 用户要求：指向小报童知识库）
+    if (CONFIG.source_url) {
+      let srcSet = false;
+      for (let attempt = 0; attempt < 3 && !srcSet; attempt++) {
+        const rowPt = await page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll("div")).filter((d) => {
+            const s = (d.innerText || "").trim();
+            const r = d.getBoundingClientRect();
+            return s.startsWith("原文链接") && s.length < 60 && r.width > 100;
+          });
+          if (!rows.length) return null;
+          const row = rows[0];
+          row.scrollIntoView({ block: "center" });
+          const vals = Array.from(row.querySelectorAll("div,span")).filter((e) => (e.innerText || "").trim() === "未添加" && e.getBoundingClientRect().width > 0);
+          let t = row;
+          if (vals.length) { vals.sort((a, b) => a.getBoundingClientRect().width - b.getBoundingClientRect().width); t = vals[0]; }
+          const r = t.getBoundingClientRect();
+          return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+        }).catch(() => null);
+        if (!rowPt) break;
+        await page.mouse.click(rowPt[0], rowPt[1]).catch(() => {});
+        await sleep(1200);
+        let inputReady = false;
+        for (let t = 0; t < 6 && !inputReady; t++) {
+          inputReady = await page.evaluate(() => !!document.querySelector('input[placeholder="输入或粘贴原文链接"]')).catch(() => false);
+          if (!inputReady) await sleep(800);
+        }
+        ev("source-url-dialog", { attempt, open: inputReady });
+        if (!inputReady) continue;
+        const inpPt = await page.evaluate(() => {
+          const inp = document.querySelector('input[placeholder="输入或粘贴原文链接"]');
+          if (!inp) return null;
+          inp.scrollIntoView({ block: "center" });
+          const r = inp.getBoundingClientRect();
+          inp.setAttribute("data-wx-srcinp", "1");
+          return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+        }).catch(() => null);
+        if (inpPt) await page.mouse.click(inpPt[0], inpPt[1]).catch(() => {});
+        await page.keyboard.insertText(CONFIG.source_url).catch(() => {});
+        await sleep(600);
+        const okPt = await page.evaluate(() => {
+          const inp = document.querySelector('[data-wx-srcinp="1"]') || document.querySelector('input[placeholder="输入或粘贴原文链接"]');
+          if (!inp) return null;
+          let box = inp.parentElement;
+          for (let i = 0; i < 8 && box; i++) {
+            const btns = Array.from(box.querySelectorAll("button, a, .weui-desktop-btn"))
+              .filter((b) => (b.innerText || "").trim() === "确定" && b.getBoundingClientRect().width > 0);
+            if (btns.length) {
+              const r = btns[btns.length - 1].getBoundingClientRect();
+              return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+            }
+            box = box.parentElement;
+          }
+          return null;
+        }).catch(() => null);
+        if (!okPt) { ev("source-url-no-ok", {}); await page.keyboard.press("Escape").catch(() => {}); await sleep(500); continue; }
+        await page.mouse.click(okPt[0], okPt[1]).catch(() => {});
+        await sleep(1500);
+        srcSet = await page.evaluate(() => {
+          const rows = Array.from(document.querySelectorAll("div")).filter((d) => {
+            const s = (d.innerText || "").trim();
+            const r = d.getBoundingClientRect();
+            return s.startsWith("原文链接") && s.length < 220 && r.width > 100;
+          });
+          if (!rows.length) return false;
+          return !(rows[0].innerText || "").includes("未添加");
+        }).catch(() => false);
+        ev("source-url", { attempt, ok: srcSet });
+      }
+      if (!srcSet) throw new Error("原文链接设置失败");
+      await stepShot(page, "067-source-url");
+    }
+
+    // 7.7 文末结尾文字（2026-12-22 用户要求：👇点击原文购买小报童知识库。）
+    if (CONFIG.ending_text) {
+      await page.evaluate(() => {
+        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
+          .find((e) => e.getBoundingClientRect().height > 300);
+        if (ed) ed.focus();
+      }).catch(() => {});
+      await sleep(300);
+      await page.keyboard.press("Control+End").catch(() => {});
+      await page.keyboard.press("Meta+ArrowDown").catch(() => {});
+      await sleep(300);
+      await page.keyboard.press("Enter").catch(() => {});
+      await sleep(200);
+      await page.keyboard.insertText(CONFIG.ending_text).catch(() => {});
+      await sleep(600);
+      const endingOk = await page.evaluate((t) => {
+        const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
+          .find((e) => e.getBoundingClientRect().height > 300);
+        return !!ed && (ed.innerText || "").includes(t);
+      }, CONFIG.ending_text).catch(() => false);
+      ev("ending-text", { ok: endingOk });
+      if (!endingOk) throw new Error("文末结尾文字写入失败");
+      await stepShot(page, "068-ending");
+    }
+
     // 8. 保存草稿（dry-run / draft 同行为：只保存，绝不点发表）
     await dismissDialogs(page, "before-save");
     await clickMarked(page, "保存为草稿", "保存草稿");
@@ -844,7 +942,7 @@ async function main() {
 
     result.ok = saved && !!filled.title;
     result.result = saved ? "draft-ok" : "draft-unverified";
-    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+文末账号名片+文末小程序卡片），未点任何发表按钮";
+    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+原文链接+文末账号名片+文末小程序卡片+结尾文字），未点任何发表按钮";
     console.log("EGO_RESULT " + JSON.stringify(result));
     await task.finish({ keep: [] });
   } catch (e) {

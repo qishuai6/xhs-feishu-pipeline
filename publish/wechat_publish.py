@@ -3,7 +3,8 @@
 """微信公众号「文章」发布器（ego lite 浏览器版，2026-12-08 定稿）。
 
 流程：新建文章 → 正文纯文字 → 标题(≤64)/作者/摘要(≤120) → 横版封面(2.35:1)
-→ 原创声明 → 合集 → 创作来源 → 文末公众号名片 → 文末小程序卡片 → 保存草稿。
+→ 原创声明 → 合集 → 创作来源 → 原文链接 → 文末公众号名片 → 文末小程序卡片
+→ 文末结尾文字 → 保存草稿。
 发表动作留给用户（每天仅 1 次群发额度）。
 
 用法（一般由 make.py --platform wechat 调用）：
@@ -92,6 +93,12 @@ def main():
                     help="小程序卡片图（5:4，默认 assets/miniprogram-xiaobot.jpg）")
     ap.add_argument("--no-miniprogram", action="store_true",
                     help="不插入小程序卡片（默认每篇都插）")
+    ap.add_argument("--source-url",
+                    default="https://xiaobot.net/p/qishuai?refer=4c751a01-8c3a-4f2b-b6df-5b8751606071",
+                    help="原文链接（默认：小报童知识库）")
+    ap.add_argument("--ending-text",
+                    default="👇点击原文购买小报童知识库。",
+                    help="文末结尾文字（默认：👇点击原文购买小报童知识库。）")
     ap.add_argument("--schedule", default=None, help="定时发表 \"YYYY-MM-DD HH:MM\"（5分钟后~7天内）")
     ap.add_argument("--draft", action="store_true", help="只保存草稿（默认）")
     ap.add_argument("--dry-run", action="store_true", help="填好+保存草稿，不点任何发表按钮")
@@ -130,6 +137,8 @@ def main():
         "miniprogram_link": "" if args.no_miniprogram else args.miniprogram_link,
         "miniprogram_title": args.miniprogram_title,
         "miniprogram_image": args.miniprogram_image,
+        "source_url": args.source_url,
+        "ending_text": args.ending_text,
         "logs_dir": str(LOGS_DIR),
         "stamp": stamp,
     }
