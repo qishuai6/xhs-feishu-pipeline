@@ -561,8 +561,8 @@ def split_title_lines(title):
         c = sum((x - target) ** 2 for x in ws) * 10
         c += (max(ws) - min(ws)) ** 2 * 8
         for i in cuts:                       # cuts[i]=在第 i 个 token 后断行
-            if toks[i][0][-1] in PUNCT:      # 断在标点后：好
-                c -= 60
+            if toks[i][0][-1] in PUNCT:      # 断在标点后：好（2026-12-23 加强：优先不在词中拆行）
+                c -= 250
             if i + 1 < n and toks[i + 1][0][0] in PUNCT:  # 行首标点：差
                 c += 200
         return c
