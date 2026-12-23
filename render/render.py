@@ -35,8 +35,9 @@ PAD_X = 96
 PAD_TOP = 100
 PAD_BOTTOM = 96
 TOPLINE_H = 60
+FOOT_H = 44
 CONTENT_W = W - PAD_X * 2          # 888
-CONTENT_H = H - PAD_TOP - PAD_BOTTOM - TOPLINE_H  # 1184
+CONTENT_H = H - PAD_TOP - PAD_BOTTOM - TOPLINE_H - FOOT_H  # 1140（.content flex:1 实际可用的高度：页高减去上下 padding、页眉 60、页脚 44）
 DSF = 2                             # 先 2 倍渲染再降采样，字更锐
 
 # ---------------------------------------------------------------- 风格
@@ -47,7 +48,7 @@ STYLES = {
         "accent": "#E2452F", "hl": "#FFE27A",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',sans-serif",
-        "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "#F5F4EF",
+        "fs": 34, "lh": 1.95, "title_weight": 800, "quote_bg": "#F5F4EF",
         "tbl_head": "rgba(27,27,27,0.06)",
     },
     "magazine": {
@@ -55,7 +56,7 @@ STYLES = {
         "accent": "#A63B2A", "hl": "#E9C87A",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'Songti SC','STSong',serif",
-        "fs": 40, "lh": 2.0, "title_weight": 700, "quote_bg": "#EFE7D6",
+        "fs": 34, "lh": 2.0, "title_weight": 700, "quote_bg": "#EFE7D6",
         "tbl_head": "rgba(34,32,28,0.07)",
     },
     "dark": {
@@ -63,7 +64,7 @@ STYLES = {
         "accent": "#E8503A", "hl": "#6E5A1F",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',sans-serif",
-        "fs": 40, "lh": 1.95, "title_weight": 700, "quote_bg": "#1F1E1C",
+        "fs": 34, "lh": 1.95, "title_weight": 700, "quote_bg": "#1F1E1C",
         "tbl_head": "rgba(237,235,230,0.10)",
     },
     # 白底信息图风（2026-12-08，色值实测自参考信息图）：内容页白底黑字，
@@ -73,7 +74,7 @@ STYLES = {
         "accent": "#386B9E", "hl": "rgba(56,107,158,0.15)",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
-        "fs": 40, "lh": 1.9, "title_weight": 800, "quote_bg": "#F4F6F8",
+        "fs": 34, "lh": 1.9, "title_weight": 800, "quote_bg": "#F4F6F8",
         "tbl_head": "rgba(51,51,51,0.06)",
         "warn_red": "#B32224",
         "pill_colors": ["#2E7A77", "#C08A3F", "#7E6BA8", "#6E7F45", "#386B9E", "#9AA0A5"],
@@ -91,7 +92,7 @@ STYLES = {
         "accent": "#F0ECDF", "hl": "rgba(240,236,223,0.22)",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
-        "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
+        "fs": 34, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
         "tbl_head": "rgba(240,236,223,0.10)",
         "extra_css": ".h2{display:inline-block;border-left:none;border-radius:14px;"
                      "padding:12px 30px;color:#FCFBF7;margin:44px 0 26px}",
@@ -105,7 +106,7 @@ STYLES = {
         "accent": "#F0ECDF", "hl": "rgba(240,236,223,0.22)",
         "font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
         "title_font": "'PingFang SC','Hiragino Sans GB','STHeiti',system-ui,sans-serif",
-        "fs": 40, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
+        "fs": 34, "lh": 1.95, "title_weight": 800, "quote_bg": "rgba(255,255,255,0.07)",
         "tbl_head": "rgba(240,236,223,0.10)",
         "bg_cycle": ["#2B3D6E", "#2E4A3D", "#682A34", "#1E1D1B"],  # 蓝/绿/红/黑
     },
@@ -707,7 +708,7 @@ def main():
     ap.add_argument("--closing", default="", help="结尾页大字，留空则不生成结尾页")
     ap.add_argument("--lead", default="", help="覆盖封面导语")
     ap.add_argument("--title", default="", help="覆盖封面标题")
-    ap.add_argument("--fs", type=int, default=None, help="正文字号，默认 40；调到 44-46 更易读但页数变多")
+    ap.add_argument("--fs", type=int, default=None, help="正文字号，默认 34（2026-12-23 从 40 下调）；想更小可传 30-32")
     args = ap.parse_args()
 
     raw = Path(args.input).read_text(encoding="utf-8")
@@ -721,6 +722,9 @@ def main():
         sys.exit("正文为空，检查输入文件格式")
 
     css = css_for(args.style, args.fs)
+    # 2026-12-18 修：light 正文实际用 light_cover 的 CSS 渲染（lh 1.95），分页测量须用同一份，
+    # 否则按 light（lh 1.9）量完刚好放得下，渲染成 1.95 就溢出被裁（069 第 3 页踩到）
+    css_paginate = css_for("light_cover", args.fs) if args.style == "light" else css
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     tmp = out / "_hi"
@@ -729,7 +733,7 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True)
         mpage = browser.new_page(viewport={"width": W, "height": H}, device_scale_factor=1)
-        pages = paginate(mpage, units, css)
+        pages = paginate(mpage, units, css_paginate)
         mpage.close()
 
         has_end = bool(args.closing)
