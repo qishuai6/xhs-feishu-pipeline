@@ -701,7 +701,7 @@ async function main() {
       // 点确定后按钮有加载 spinner，插入完成前编辑器里还没出现 mp-common-miniprogram
       // （2026-12-22 15:14 判例：固定 sleep 3s 不够误判失败）→ 轮询等待最多 20s
       let miniIn = { ok: false };
-      for (let t = 0; t < 20 && !miniIn.ok; t++) {
+      for (let t = 0; t < 35 && !miniIn.ok; t++) {
         await sleep(1000);
         miniIn = await page.evaluate(() => {
           const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
