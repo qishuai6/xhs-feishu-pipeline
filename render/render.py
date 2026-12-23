@@ -637,7 +637,7 @@ def fit_hcover_title(text, max_w=None):
             best_w, best_i = w, i
     l1 = "".join(s for s, _ in toks[:best_i])
     l2 = "".join(s for s, _ in toks[best_i:])
-    fs2 = min(84, int(max_w / max(best_w, 1) * 0.96))
+    fs2 = min(70, int(max_w / max(best_w, 1) * 0.96))   # 2026-12-23：两行主标题压到 70px，避免横版封面(460高)溢出
     return [l1, l2], fs2
 
 
