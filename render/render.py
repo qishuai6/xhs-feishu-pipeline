@@ -544,7 +544,8 @@ def split_title_lines(title):
     toks = _tokens(title or "标题")
     n = len(toks)
     total_w = sum(w for _, w in toks)
-    rows = max(1, min(3, -(-int(total_w) // 6)))   # 按宽度折算行数
+    # 2026-12-23：≤8 字（主标题上限）优先单行，避免 7 字标题被拦腰拆词（「指数基/金就够了」）
+    rows = max(1, min(3, -(-int(total_w) // 8)))   # 按宽度折算行数
     target = total_w / rows
 
     def widths_of(cuts):
