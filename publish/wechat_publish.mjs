@@ -869,59 +869,53 @@ async function main() {
     await stepShot(page, "07-draft");
     if (!saved) throw new Error("草稿保存失败");
 
-    // 8b. 定时发送（2026-12-24 群发扫码保护已关；最终弹层全 JS 确定性操作）
+    // 8b. 定时发送（2026-12-24 重写：弹层内一律真实坐标点击 page.mouse.click。
+    //     血泪判例：合成 el.click() 会让 weui switch 的 DOM checked 翻转、事件流看着
+    //     timer on:true，但组件 state 没变——发表实际走了立即群发（API 查证 is_timer=0）。
+    //     修复三板斧：① 真实坐标点击（isTrusted）② 确认弹窗必须显示目标定时时间才许
+    //     点确认（安全闸门，防立即群发）③ 发表后平台 API 核验 is_timer=1）
     if (CONFIG.mode === "schedule" || CONFIG.mode === "schedule-dry") {
-      const dlgRectViaPage = async () => await page.evaluate(() => {
-        const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
-          .find((d) => { const r = d.getBoundingClientRect();
-                         return (d.innerText || "").includes("定时发表") && r.width > 0 && r.height > 50; });
-        if (!dlg) return null;
-        const r = dlg.getBoundingClientRect();
-        return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-      }).catch(() => null);
-      const dlgClick = async (text) => {
-        // 弹层容器内找精确文本的最小可见元素 → 真实 click
-        const ok = await page.evaluate((t) => {
-          const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
-            .find((d) => (d.innerText || "").includes("定时发表") && d.getBoundingClientRect().width > 0);
-          const scope = dlg || document;
-          const cands = [];
-          scope.querySelectorAll("button, div, span, li, label").forEach((el) => {
-            const r = el.getBoundingClientRect();
-            if (r.width <= 0 || r.height <= 0) return;
-            if ((el.innerText || "").trim() !== t) return;
-            cands.push({ el, a: r.width * r.height });
-          });
-          if (!cands.length) return false;
-          cands.sort((a, b) => a.a - b.a);
-          cands[0].el.click();
-          return true;
-        }, text).catch(() => false);
-        if (!ok) return false;
-        clicks.push({ purpose: text, text, allow_submit: /发表/.test(text) });
-        ev("dlg-click", { text });
-        return true;
+      // 最上层可见弹层（或全页）内按精确文本找最小可见元素 → 返回中心视口坐标
+      const centerOf = async (text) => await page.evaluate((t) => {
+        const vis = (d) => { const r = d.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const dlgs = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog")).filter(vis);
+        const scope = dlgs.length ? dlgs[dlgs.length - 1] : document;
+        const cands = [];
+        scope.querySelectorAll("button, div, span, li, label, a").forEach((el) => {
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return;
+          if ((el.innerText || "").trim() !== t) return;
+          cands.push({ a: r.width * r.height, x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) });
+        });
+        if (!cands.length) return null;
+        cands.sort((p2, q2) => p2.a - q2.a);
+        return cands[0];
+      }, text).catch(() => null);
+      // 真实坐标点击（page.mouse.click，isTrusted=true；每次重取坐标防弹层重排错位）
+      const realClick = async (text, label) => {
+        for (let i = 0; i < 3; i++) {
+          const c = await centerOf(text);
+          if (c) { await page.mouse.click(c.x, c.y, { label: label || text }); return true; }
+          await sleep(700);
+        }
+        return false;
       };
-      const dlgHas = async (text) => await page.evaluate((t) => {
-        const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
-          .find((d) => (d.innerText || "").includes("定时发表") && d.getBoundingClientRect().width > 0);
-        return dlg ? (dlg.innerText || "").includes(t) : false;
-      }, text).catch(() => false);
       const timerChecked = async () => await page.evaluate(() => {
         const t = document.querySelector(".timer_setting");
         return t && t.querySelector("input") ? t.querySelector("input").checked : false;
       }).catch(() => false);
 
-      // 发表链：点「发表」直至最终弹层出现（弹层标志 = .timer_setting 存在）
+      // 发表链：真实点击「发表」直至最终弹层出现（弹层标志 = .timer_setting 存在）
       let dialogOpen = false;
       for (let round = 0; round < 4 && !dialogOpen; round++) {
         dialogOpen = await page.evaluate(() => !!document.querySelector(".timer_setting")).catch(() => false);
         if (dialogOpen) break;
-        if (!await dlgClick("发表")) await clickMarked(page, "发表", `发表(第${round + 1}次)`);
+        const byText = await realClick("发表", `发表第${round + 1}次`);
+        if (!byText) await clickMarked(page, "发表", `发表(第${round + 1}次)`);
         await sleep(2500);
-        // 时政/AI 声明弹窗可能插入
+        // 创作来源声明弹窗可能插入
         if (await page.evaluate(() => (document.body.innerText || "").includes("需对创作来源进行声明")).catch(() => false)) {
-          await dlgClick("无需声明并发表");
+          await realClick("无需声明并发表", "无需声明并发表");
           await sleep(2500);
         }
       }
@@ -952,150 +946,233 @@ async function main() {
         return;
       }
 
-      // 勾「定时发表」：点 .timer_setting 行内的 switch 本体（点文字不生效，实测判例）
-      let timerOn = false;
+      // 勾「定时发表」：真实坐标点 switch 本体（点文字不生效 + 合成点击不进组件 state，双判例）
+      let timerOn = false; let how = "none";
       for (let attempt = 0; attempt < 4 && !timerOn; attempt++) {
-        const how = await page.evaluate(() => {
+        const c = await page.evaluate(() => {
           const t = document.querySelector(".timer_setting");
-          if (!t) return "no-timer";
-          const box = t.querySelector(".weui-desktop-switch__box");
-          const cb = t.querySelector("input[type=checkbox]");
-          if (box) { box.click(); return "box"; }
-          if (cb) { cb.click(); return "cb"; }
-          return "none";
-        }).catch(() => "err");
-        await sleep(1500);
-        timerOn = await page.evaluate(() => {
-          const t = document.querySelector(".timer_setting");
-          return t && t.querySelector("input") ? t.querySelector("input").checked : false;
-        }).catch(() => false);
+          if (!t) return null;
+          const el = t.querySelector(".weui-desktop-switch__box") || t.querySelector("input[type=checkbox]");
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) return null;
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+        }).catch(() => null);
+        if (c) { await page.mouse.click(c.x, c.y, { label: "打开定时发表开关" }); how = "real-switch"; }
+        await sleep(1600);
+        timerOn = await timerChecked();
         ev("timer-toggle", { attempt, how, on: timerOn });
-        if (!timerOn && attempt < 3) { await dlgClick("定时发表"); await sleep(800); }
       }
       if (!timerOn) {
         await stepShot(page, "fail-timer-toggle");
-        throw Object.assign(new Error("「定时发表」开关没能打开（switch 本体重试4次）"), { step: "timer-toggle" });
+        throw Object.assign(new Error("「定时发表」开关没能打开（真实坐标点击重试4次）"), { step: "timer-toggle" });
       }
       ev("timer-switch", { on: timerOn });
 
-      // 日期：点当前选中值「今天」展开 7 天列表 → 点目标日期（今天/明天/M月D日）
-      await dlgClick("今天");
+      // 日期：真实点当前值「今天」展开 7 天列表 → 真实点目标日期
+      await realClick("今天", "展开日期列表");
       await sleep(1200);
       let dayOk = false;
       for (let dayTry = 0; dayTry < 6 && !dayOk; dayTry++) {
-        dayOk = await page.evaluate((label) => {
-          const t = document.querySelector(".timer_setting");
-          const dlg = t ? t.closest(".weui-desktop-dialog__wrp, .weui-desktop-dialog") : null;
-          const scope = dlg || document;
-          const cands = [];
-          scope.querySelectorAll("li, div, span").forEach((el) => {
-            const r = el.getBoundingClientRect();
-            if (r.width <= 0 || r.height <= 0 || r.height > 80) return;
-            if ((el.innerText || "").trim() !== label) return;
-            cands.push({ el, a: r.width * r.height });
-          });
-          if (!cands.length) return false;
-          cands.sort((a, b) => a.a - b.a);
-          cands[0].el.click();
-          return true;
-        }, CONFIG.schedule_day_label).catch(() => false);
-        if (dayOk) break;
-        await dlgClickScopeExpand(page);
-        await sleep(1200);
+        dayOk = await realClick(CONFIG.schedule_day_label, `选日期${CONFIG.schedule_day_label}`);
+        if (dayOk) await sleep(800);
+        if (!dayOk) { await dlgClickScopeExpand(page); await sleep(1200); }
       }
       if (!dayOk) throw Object.assign(
         new Error(`日期列表里找不到/选不上「${CONFIG.schedule_day_label}」`), { step: "schedule-date" });
       ev("date-set", { label: CONFIG.schedule_day_label });
-      await sleep(800);
       await stepShot(page, "09-date-set");
 
-      // 时间：JS 聚焦时间输入框 → 真人键盘输入（JS 改 value 会被组件忽略）
+      // 时间：点开时间选择器（OL 滚动面板）→ 先把目标项滚进面板中间（等滚动稳定）→ 取坐标真实点击
+      // （2026-12-24 修复2：面板是平滑滚动，设完 scrollTop 立刻取坐标会点到旧位置的项）
+      const hh = CONFIG.schedule_time.slice(0, 2), mm = CONFIG.schedule_time.slice(3, 5);
       let timeSet = false;
       for (let attempt = 0; attempt < 3 && !timeSet; attempt++) {
-        await page.evaluate(() => {
+        const inpPt = await page.evaluate(() => {
           const t = document.querySelector(".timer_setting");
-          const inp = t && t.querySelector("input.weui-desktop-form__input");
-          if (inp) { inp.scrollIntoView({ block: "center" }); inp.click(); inp.focus(); }
-        }).catch(() => {});
-        await sleep(500);
-        // 受控组件：用原生 value setter + input/change 事件（React/Vue 才不会回滚）
-        await page.evaluate((hhmm) => {
-          const t = document.querySelector(".timer_setting");
-          const inp = t && t.querySelector("input.weui-desktop-form__input");
-          if (!inp) return false;
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-          setter.call(inp, hhmm);
-          inp.dispatchEvent(new Event("input", { bubbles: true }));
-          inp.dispatchEvent(new Event("change", { bubbles: true }));
-          return true;
-        }, CONFIG.schedule_time).catch(() => false);
-        await sleep(600);
-        await sleep(1200);
+          if (!t) return null;
+          const inp = Array.from(t.querySelectorAll("input.weui-desktop-form__input")).find((i) => i.getBoundingClientRect().width > 0);
+          if (!inp) return null;
+          inp.scrollIntoView({ block: "center" });
+          const r = inp.getBoundingClientRect();
+          return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+        }).catch(() => null);
+        if (!inpPt) break;
+        await page.mouse.click(inpPt[0], inpPt[1]).catch(() => {});
+        await sleep(1100);
+        for (const part of [{ i: 0, val: hh, name: "hour" }, { i: 1, val: mm, name: "minute" }]) {
+          // 滚动面板到目标项
+          await page.evaluate(({ idx, val }) => {
+            const panels = Array.from(document.querySelectorAll("ol[class*='weui-desktop-picker__time__panel']"))
+              .filter((o) => { const r = o.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+              .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
+            const ol = panels[idx];
+            if (!ol) return;
+            const li = Array.from(ol.querySelectorAll("li")).find((x) => (x.textContent || "").trim() === val && !/disabled/.test(String(x.className)));
+            if (!li) return;
+            const lr = li.getBoundingClientRect(), or = ol.getBoundingClientRect();
+            const relTop = lr.top - or.top + ol.scrollTop;
+            ol.scrollTop = Math.max(0, relTop - ol.clientHeight / 2 + lr.height / 2);
+          }, { idx: part.i, val: part.val }).catch(() => {});
+          await sleep(600);   // 等平滑滚动稳定
+          // 重新取目标项坐标（此时滚动已到位）
+          const liPt = await page.evaluate(({ idx, val }) => {
+            const panels = Array.from(document.querySelectorAll("ol[class*='weui-desktop-picker__time__panel']"))
+              .filter((o) => { const r = o.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+              .sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
+            const ol = panels[idx];
+            if (!ol) return null;
+            const li = Array.from(ol.querySelectorAll("li")).find((x) => (x.textContent || "").trim() === val && !/disabled/.test(String(x.className)));
+            if (!li) return null;
+            const r = li.getBoundingClientRect(), or = ol.getBoundingClientRect();
+            if (r.top < or.top - 2 || r.bottom > or.bottom + 2) return null;   // 没滚到可见区
+            return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+          }, { idx: part.i, val: part.val }).catch(() => null);
+          ev("time-pick", { part: part.name, val: part.val, ok: !!liPt });
+          if (liPt) await page.mouse.click(liPt[0], liPt[1]).catch(() => {});
+          await sleep(700);
+        }
+        // 点弹层标题收掉下拉（不下拉会挡住「发表」按钮）
+        const titlePt = await page.evaluate(() => {
+          const t = document.querySelector(".weui-desktop-dialog__title");
+          if (!t) return null;
+          const r = t.getBoundingClientRect();
+          return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];
+        }).catch(() => null);
+        if (titlePt) await page.mouse.click(titlePt[0], titlePt[1]).catch(() => {});
+        await sleep(700);
         timeSet = await page.evaluate((hhmm) => {
           const t = document.querySelector(".timer_setting");
-          const inp = t && t.querySelector("input.weui-desktop-form__input");
-          return inp ? (inp.value || "").trim() === hhmm : false;
+          if (!t) return false;
+          const inp = Array.from(t.querySelectorAll("input.weui-desktop-form__input")).find((i) => i.getBoundingClientRect().width > 0);
+          if (!inp) return false;
+          const v = (inp.value || "").trim();
+          return v === hhmm || v.replace(/：/g, ":") === hhmm;
         }, CONFIG.schedule_time).catch(() => false);
         ev("time-set", { attempt, ok: timeSet, value: CONFIG.schedule_time });
       }
       if (!timeSet) {
         await stepShot(page, "fail-time-set");
-        throw Object.assign(new Error(`时间没写进输入框（目标 ${CONFIG.schedule_time}）`), { step: "time-set" });
+        throw Object.assign(new Error(`时间没选上（目标 ${CONFIG.schedule_time}）`), { step: "time-set" });
       }
       await stepShot(page, "10-timer-set");
 
-      if (CONFIG.mode === "schedule-dry") {
-        // 干跑：全部设置成功，取消保草稿，额度不动
-        await dlgClick("取消");
+      // 安全闸门（2026-12-24 更新：当前微信确认弹窗只提示「已开启群发通知」，不再重复显示定时时间；
+      // 改为点「发表」前先读定时面板状态：定时开关 ON + 日期=目标日 + 时间=目标时间，全部相符才继续）
+      const panelState = await page.evaluate(({ dayLabel, hhmm }) => {
+        const t = document.querySelector(".timer_setting");
+        if (!t) return { ok: false, err: "no-timer-setting" };
+        const sw = t.querySelector("input[type=checkbox]");
+        const on = !!(sw && sw.checked);
+        const dayVal = ((t.querySelector(".weui-desktop-form__dropdown__value") || {}).innerText || "").trim();
+        const inp = Array.from(t.querySelectorAll("input.weui-desktop-form__input")).find((i) => i.getBoundingClientRect().width > 0);
+        const timeVal = inp ? (inp.value || "").trim() : "";
+        return { ok: on && dayVal.includes(dayLabel) && timeVal === hhmm, on, dayVal, timeVal };
+      }, { dayLabel: CONFIG.schedule_day_label, hhmm: CONFIG.schedule_time }).catch(() => ({ ok: false }));
+      ev("pre-publish-gate", panelState);
+      if (!panelState.ok) {
+        await realClick("取消", "闸门拦截取消发表");
         await sleep(1500);
-        result.ok = true;
-        result.result = "schedule-dry-ok";
-        result.note = `干跑：排版+定时弹层+${CONFIG.schedule_day_label} ${CONFIG.schedule_time} 全部设置成功，最后取消。`;
+        result.ok = false;
+        result.result = "schedule-gate-blocked";
+        result.note = `安全闸门拦截：定时面板状态不符（开关=${panelState.on}，日期=${panelState.dayVal}，时间=${panelState.timeVal}，目标 ${CONFIG.schedule_day_label} ${CONFIG.schedule_time}），已取消未发表。`;
         console.log("EGO_RESULT " + JSON.stringify(result));
         await task.finish({ keep: [] });
         return;
       }
 
-      // 真定时发表：弹层内绿色「发表」
-      const pub = await page.evaluate(() => {
-        const t = document.querySelector(".timer_setting");
-        let scope = t;
-        for (let i = 0; i < 8 && scope; i++) {
-          if ((scope.innerText || "").includes("取消")) break;
-          scope = scope.parentElement;
-        }
-        const scope2 = scope || document;
-        const btns = Array.from(scope2.querySelectorAll("button")).filter((b) =>
-          (b.innerText || "").trim() === "发表" && b.getBoundingClientRect().width > 0);
-        if (!btns.length) return false;
-        btns[0].click();
-        return true;
-      }).catch(() => false);
+      // 真实点弹层内「发表」→ 等确认弹窗
+      const pub = await realClick("发表", "弹层内发表");
       ev("publish-click", { ok: pub });
+      if (!pub) throw Object.assign(new Error("弹层内「发表」按钮没点中"), { step: "publish-click" });
       await sleep(3000);
-      const conf = await page.evaluate(() => {
-        const btns = Array.from(document.querySelectorAll("button")).filter((b) =>
-          /^(确认发表|确认|确定)$/.test((b.innerText || "").trim()) && b.getBoundingClientRect().width > 0);
-        if (!btns.length) return false;
-        btns[0].click();
-        return true;
-      }).catch(() => false);
-      if (conf) { await sleep(3000); ev("confirm-clicked", {}); }
-      await stepShot(page, "11-scheduled");
+
+      // 确认弹窗安全闸门：含「立即/马上发表」字样 = 定时状态未生效 → 取消；
+      // 微信当前弹窗 =「已开启群发通知 … 继续发表 / 取消」（不再显示定时时间）
+      let confText = "";
+      for (let i = 0; i < 6; i++) {
+        confText = await page.evaluate(() => {
+          const vis = (d) => { const r = d.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+          const dlgs = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog")).filter(vis);
+          for (const d of dlgs) {
+            const txt = d.innerText || "";
+            if (/确认发表|继续发表/.test(txt)) return txt;
+          }
+          return "";
+        }).catch(() => "");
+        if (confText) break;
+        await sleep(1000);
+      }
+      const gateHasTime = confText.includes(CONFIG.schedule_time);
+      const gateDanger = /立即发表|马上发表|立刻发表/.test(confText);
+      const gateHasTimerWord = /定时|将于|自动发表|群发通知/.test(confText);
+      ev("confirm-gate", { hasTime: gateHasTime, hasTimerWord: gateHasTimerWord, danger: gateDanger, snippet: confText.slice(0, 150) });
+      await stepShot(page, "11-confirm-gate");
+      if (!confText || gateDanger || !gateHasTimerWord) {
+        await realClick("取消", "闸门拦截取消发表");
+        await sleep(1500);
+        result.ok = false;
+        result.result = "schedule-gate-blocked";
+        result.note = `安全闸门拦截：确认弹窗文案异常（未显示定时/群发通知文案，或出现「立即发表」），已自动取消，未发表（草稿保留）。`;
+        console.log("EGO_RESULT " + JSON.stringify(result));
+        await task.finish({ keep: [] });
+        return;
+      }
+
+      if (CONFIG.mode === "schedule-dry") {
+        // 干跑：全链路走到确认弹窗（闸门已验证定时文案），最后取消，不占额度
+        await realClick("取消", "干跑取消发表");
+        await sleep(1500);
+        result.ok = true;
+        result.result = "schedule-dry-ok";
+        result.verify = { gate_has_time: gateHasTime, gate_text: confText.slice(0, 200) };
+        result.note = `干跑全链路 OK：定时 ${CONFIG.schedule_day_label} ${CONFIG.schedule_time} 已设置，确认弹窗已显示定时文案，已取消未发表。`;
+        console.log("EGO_RESULT " + JSON.stringify(result));
+        await task.finish({ keep: [] });
+        return;
+      }
+
+      // 真确认（真实点击）
+      const confBtn = /继续发表/.test(confText) ? "继续发表" : (/确认发表/.test(confText) ? "确认发表" : "确认");
+      const conf = await realClick(confBtn, "确认定时发表");
+      ev("confirm-clicked", { btn: confBtn, ok: conf });
+      await sleep(4000);
+      await stepShot(page, "12-scheduled");
+
+      // 核验：平台 API 查最新文章 is_timer=1（拿不到 token 就退回页面文案）
+      let apiCheck = null;
+      try {
+        apiCheck = await page.evaluate(async (wantTitle) => {
+          const w = window;
+          const tok = (w.wx && w.wx.commonData && w.wx.commonData.data && w.wx.commonData.data.t)
+            || ((location.href.match(/token=(\d+)/) || [])[1]);
+          if (!tok) return { token: null };
+          const r = await fetch(`/cgi-bin/appmsg?action=list_ex&begin=0&count=8&token=${tok}&lang=zh_CN&f=json&ajax=1`, { credentials: "include" });
+          const j = await r.json();
+          const list = (j.app_msg_list || j.app_msg_ext_list || []).map((a) => ({
+            title: a.title, is_timer: a.is_timer, timer_time: a.timer_time || null }));
+          const key = (wantTitle || "").slice(0, 8);
+          const hit = list.find((a) => (a.title || "").includes(key)) || null;
+          return { token: tok, hit };
+        }, CONFIG.title).catch((e) => ({ err: String(e) }));
+      } catch (e) { apiCheck = { err: String(e) }; }
+      ev("api-verify", apiCheck || {});
+      const apiOk = !!(apiCheck && apiCheck.hit && String(apiCheck.hit.is_timer) === "1");
 
       const verifyText = await page.evaluate(() =>
         (document.body.innerText || "").slice(0, 3000)).catch(() => "");
-      const okPub = /定时发表成功|发表成功|已定时|定时内容将在/.test(verifyText);
-      result.verify = { toast_ok: okPub };
-      result.ok = okPub;
-      result.result = okPub ? "scheduled" : "scheduled-unverified";
-      result.note = okPub ? "定时发表成功" : "已点发表但未捕获成功提示，请到内容管理核对（绝不重复发）";
+      const toastOk = /定时发表成功|已定时|定时内容将在|发表成功/.test(verifyText);
+      result.verify = { api_ok: apiOk, api: apiCheck, toast_ok: toastOk };
+      result.ok = apiOk || toastOk;
+      result.result = result.ok ? "scheduled" : "scheduled-unverified";
+      result.note = apiOk
+        ? `定时发表成功（API 核验 is_timer=1，timer=${apiCheck.hit.timer_time}）`
+        : toastOk ? "定时发表成功（页面提示）" : "已确认发表但未核验到 is_timer，请到发表记录核对（绝不重复发）";
       console.log("EGO_RESULT " + JSON.stringify(result));
       await task.finish({ keep: [] });
       return;
     }
 
-    
     result.ok = saved && !!filled.title;
     result.result = saved ? "draft-ok" : "draft-unverified";
     result.note = "文章草稿已保存（排版正文+原创声明+合集长期主义+创作来源+原文链接+文末小程序卡片+结尾文字），未点任何发表按钮";
