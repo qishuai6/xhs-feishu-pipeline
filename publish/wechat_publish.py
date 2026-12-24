@@ -80,7 +80,7 @@ def main():
     ap.add_argument("--title", required=True, help="标题（≤64 字）")
     ap.add_argument("--digest", default="", help="摘要（≤120 字，转发卡片展示；不填抓正文开头）")
     ap.add_argument("--body", default="", help="文章正文文字（追加在卡片图之后；不填=纯图文章）")
-    ap.add_argument("--author", default="七帅", help="作者名（≤8 字）")
+    ap.add_argument("--author", default="署名", help="作者名（≤8 字）")
     ap.add_argument("--collection", default="长期主义", help="加入合集（文章模式）")
     ap.add_argument("--miniprogram-link",
                     default="#小程序://小报童/7PesLREwLsEVVXy",
