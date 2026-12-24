@@ -4,6 +4,7 @@ publish/logs/
 # 生成的图片（随时可重新渲染）
 notes/*/out/
 # Python
+.venv/
 __pycache__/
 *.pyc
 # 系统

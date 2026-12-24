@@ -226,7 +226,9 @@ def main():
     out = {"verdict": verdict, "blocks": len(blocks), "warns": len(warns),
            "detail": {"block": blocks, "warn": warns[:30]}}
     stamp = __import__("datetime").datetime.now().strftime("%Y%m%d-%H%M%S")
-    (Path(__file__).resolve().parent / "logs" / f"risk-scan-{stamp}.json").write_text(
+    logs_dir = Path(__file__).resolve().parent / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    (logs_dir / f"risk-scan-{stamp}.json").write_text(
         json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"pass": 0, "warn": 1, "block": 2}[verdict]
 

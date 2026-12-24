@@ -54,7 +54,7 @@ PY = sys.executable
 def load_note(note_dir: Path):
     cfg_path = note_dir / "note.json"
     if not cfg_path.exists():
-        sys.exit(f"缺少 {cfg_path}（可以复制 notes/_template/note.json 改）")
+        sys.exit(f"缺少 {cfg_path}（可以复制 notes/模板/note.json 改）")
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
 
     md = note_dir / cfg.get("md", "long.md")
@@ -114,7 +114,7 @@ def main():
         dst = BASE / "notes" / args.new
         if dst.exists():
             sys.exit(f"✗ 已存在：{dst}")
-        shutil.copytree(BASE / "notes" / "_模板", dst)
+        shutil.copytree(BASE / "notes" / "模板", dst)
         print(f"✓ 已从模板新建：{dst}")
         print("  1. 编辑 long.md 粘长文")
         print("  2. 编辑 note.json 填标题 / 正文 / 话题 / 风格")
