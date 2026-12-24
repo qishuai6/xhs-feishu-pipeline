@@ -3,8 +3,9 @@
 """微信公众号「文章」发布器（ego lite 浏览器版，2026-12-08 定稿）。
 
 流程：新建文章 → 正文纯文字 → 标题(≤64)/作者/摘要(≤120) → 横版封面(2.35:1)
-→ 原创声明 → 合集 → 创作来源 → 原文链接 → 文末小程序卡片 → 文末结尾文字 → 保存草稿。
-发表动作留给用户（每天仅 1 次群发额度）。
+→ 原创声明 → 合集 → 创作来源 → 原文链接 → 文末小程序卡片 → 文末结尾文字 → 保存草稿；或 --schedule 定时发表
+（2026-12-24 群发扫码保护已关，流水线可自动定时发表；每天仅 1 次群发额度，绝不重复提交）。
+正文支持 --body-md（long.md → doocs 简洁主题排版 HTML，富粘贴进编辑器）。
 
 用法（一般由 make.py --platform wechat 调用）：
     python3 wechat_publish.py --images ../notes/xxx/out --title 标题 \
@@ -22,6 +23,7 @@ from pathlib import Path
 PUBLISH_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(PUBLISH_DIR))
 from publish import normalize_title, parse_schedule, resolve_images, validate_schedule_target  # noqa: E402
+from wechat_format import format_article  # noqa: E402
 
 DRIVER = PUBLISH_DIR / "wechat_publish.mjs"
 LOGS_DIR = PUBLISH_DIR / "logs"
@@ -78,7 +80,7 @@ def main():
     ap.add_argument("--title", required=True, help="标题（≤64 字）")
     ap.add_argument("--digest", default="", help="摘要（≤120 字，转发卡片展示；不填抓正文开头）")
     ap.add_argument("--body", default="", help="文章正文文字（追加在卡片图之后；不填=纯图文章）")
-    ap.add_argument("--author", default="署名", help="作者名（≤8 字）")
+    ap.add_argument("--author", default="七帅", help="作者名（≤8 字）")
     ap.add_argument("--collection", default="长期主义", help="加入合集（文章模式）")
     ap.add_argument("--miniprogram-link",
                     default="#小程序://小报童/7PesLREwLsEVVXy",
@@ -97,6 +99,7 @@ def main():
     ap.add_argument("--ending-text",
                     default="👇点击原文购买小报童知识库。",
                     help="文末结尾文字（默认：👇点击原文购买小报童知识库。）")
+    ap.add_argument("--body-md", default=None, help="文章排版源：long.md（md→简洁主题 HTML，富粘贴进正文）")
     ap.add_argument("--schedule", default=None, help="定时发表 \"YYYY-MM-DD HH:MM\"（5分钟后~7天内）")
     ap.add_argument("--draft", action="store_true", help="只保存草稿（默认）")
     ap.add_argument("--dry-run", action="store_true", help="填好+保存草稿，不点任何发表按钮")
@@ -118,8 +121,9 @@ def main():
     digest = (args.digest or "")[:MAX_DIGEST]
 
     if args.schedule:
-        raise SystemExit("❌ 文章模式当前为「填好+存草稿」；公众号发表/定时请到草稿箱手动操作。")
-    mode = "dry-run" if args.dry_run else "draft"
+        mode = "schedule-dry" if args.dry_run else "schedule"
+    else:
+        mode = "dry-run" if args.dry_run else "draft"
 
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     cfg = {
@@ -131,6 +135,11 @@ def main():
         "author": args.author[:8],
         "collection": args.collection,
         "body": body_text,
+        "body_html": None,
+        "body_plain": body_text,
+        "schedule": None,
+        "schedule_day_label": None,
+        "schedule_time": None,
         "miniprogram_link": "" if args.no_miniprogram else args.miniprogram_link,
         "miniprogram_title": args.miniprogram_title,
         "miniprogram_image": args.miniprogram_image,
@@ -139,9 +148,32 @@ def main():
         "logs_dir": str(LOGS_DIR),
         "stamp": stamp,
     }
+    if args.body_md:
+        md_path = Path(args.body_md).expanduser()
+        if not md_path.exists():
+            raise SystemExit("❌ --body-md 文件不存在：%s" % md_path)
+        cfg["body_html"], cfg["body_plain"] = format_article(
+            md_path.read_text(encoding="utf-8"))
+    if args.schedule:
+        from datetime import timedelta
+        dt = parse_schedule(args.schedule)
+        if dt is None:
+            raise SystemExit("❌ 定时时间格式不对：%s" % args.schedule)
+        validate_schedule_target(dt)
+        delta = (dt.date() - datetime.datetime.now().date()).days
+        if delta > 6:
+            raise SystemExit("❌ 公众号定时仅支持 7 天内")
+        cfg["schedule"] = dt.strftime("%Y-%m-%d %H:%M")
+        cfg["schedule_day_label"] = ("今天" if delta == 0 else
+                                     "明天" if delta == 1 else
+                                     "%d月%d日" % (dt.month, dt.day))
+        cfg["schedule_time"] = dt.strftime("%H:%M")
     print("=" * 60)
-    print("公众号文章：封面 %d 图 / 标题 %d 字 / 描述 %d 字 / 小程序 %s / 模式 %s"
-          % (len(images), len(title), len(digest), "开" if cfg["miniprogram_link"] else "关", mode))
+    print("公众号文章：封面 %d 图 / 标题 %d 字 / 描述 %d 字 / 小程序 %s / 排版 %s / 模式 %s"
+          % (len(images), len(title), len(digest), "开" if cfg["miniprogram_link"] else "关",
+             "HTML" if cfg["body_html"] else "纯文字", mode))
+    if cfg["schedule"]:
+        print("   定时发表：%s" % cfg["schedule"])
     print("=" * 60)
 
     result = run_ego(cfg)
@@ -165,8 +197,12 @@ def main():
     if not result.get("ok"):
         print("\n❌ 失败（步骤 %s）：%s" % (result.get("error_step"), result.get("error")))
         return 1
-    print("\n✓ 文章已填好并保存草稿（未点任何发表按钮）。")
-    print("  到 mp.weixin.qq.com → 内容管理 → 草稿 检查，由你决定何时发表。")
+    if mode == "schedule":
+        print("\n✓ 定时发表流程完成：%s（到点自动群发）" % cfg["schedule"])
+        print("  发表前可在 mp.weixin.qq.com → 发表记录 取消（恢复草稿，不占次数）。")
+    else:
+        print("\n✓ 文章已填好并保存草稿（未点任何发表按钮）。")
+        print("  到 mp.weixin.qq.com → 内容管理 → 草稿 检查，由你决定何时发表。")
     return 0
 
 

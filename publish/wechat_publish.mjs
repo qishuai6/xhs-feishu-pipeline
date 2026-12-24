@@ -83,9 +83,12 @@ async function stepShot(page, name) {
   catch (e) { ev("shot-failed", { name, error: String(e).slice(0, 120) }); return null; }
 }
 
-async function clickMarked(page, text, purpose) {
+async function clickMarked(page, text, purpose, opts = {}, noThrow = false) {
   const ok = await page.evaluate(markExact, text).catch(() => false);
-  if (!ok) throw new Error(`找不到「${text}」`);
+  if (!ok) {
+    if (noThrow) return false;
+    throw new Error(`找不到「${text}」`);
+  }
   try {
     await page.click('[data-wx-pick="1"]', { timeout: 2500 });
   } catch {
@@ -252,6 +255,16 @@ async function setCreationSource(page, label, noteText) {
 
 const clicks = [];
 
+
+async function dlgClickScopeExpand(page) {
+  // 日期列表被点收起时，重新点「今天」展开
+  await page.evaluate(() => {
+    const cur = Array.from(document.querySelectorAll("li div, li span")).find((e) =>
+      (e.innerText || "").trim() === "今天" && e.getBoundingClientRect().width > 0);
+    if (cur) cur.click();
+  }).catch(() => {});
+}
+
 async function main() {
   const task = await taskSpace(CONFIG.space_name);
   let page = task.page("p1");
@@ -297,16 +310,46 @@ async function main() {
     await waitText(page, "请在这里输入标题", 15000);
     await stepShot(page, "01-editor");
 
-    // 3. 正文纯文字（2026-12-16 用户要求：正文不放贴图内容图片）
+    // 3. 正文（2026-12-24 排版升级：md → 排版 HTML 富粘贴；无排版源时退回纯文字）
     await page.evaluate(() => {
       const ed = Array.from(document.querySelectorAll('[contenteditable="true"]'))
         .find((e) => e.getBoundingClientRect().height > 300);
       if (ed) ed.focus();
     }).catch(() => {});
     await sleep(400);
-    await insertTextParas(page, CONFIG.body);
-    await sleep(600);
-    ev("body-text", { chars: (CONFIG.body || "").length });
+    if (CONFIG.body_html) {
+      // 排版正文：DOM 注入排版 HTML（原生粘贴依赖窗口前台焦点，ego 后台跑不可靠）
+      // 编辑器可能是 iframe（UEditor）或顶层 contenteditable——两种都试
+      const injected = await page.evaluate((html) => {
+        const isBig = (e) => { const r = e.getBoundingClientRect(); return r.height > 300 && r.width > 300; };
+        // 顶层 contenteditable
+        const top = Array.from(document.querySelectorAll('[contenteditable="true"]')).find(isBig);
+        if (top) {
+          top.innerHTML = html;
+          top.dispatchEvent(new InputEvent("input", { bubbles: true }));
+          return { target: "top-ce", len: (top.innerText || "").length };
+        }
+        // UEditor iframe
+        const fr = Array.from(document.querySelectorAll("iframe")).find(isBig);
+        if (fr) {
+          const d = fr.contentDocument;
+          if (d && d.body) {
+            d.body.innerHTML = html;
+            d.body.dispatchEvent(new InputEvent("input", { bubbles: true }));
+            return { target: "iframe", len: (d.body.innerText || "").length };
+          }
+        }
+        return { target: null, len: 0 };
+      }, CONFIG.body_html).catch(() => ({ target: null, len: 0 }));
+      ev("body-html", injected);
+      await sleep(1200);
+      if (injected.len < 100) {
+        throw new Error(`排版正文注入失败（目标=${injected.target}，字数=${injected.len}）`);
+      }
+    } else {
+      await insertTextParas(page, CONFIG.body);
+      ev("body-text", { chars: (CONFIG.body || "").length });
+    }
     await stepShot(page, "02-body");
 
     // 5. 标题 / 作者 / 摘要
@@ -816,7 +859,7 @@ async function main() {
       await stepShot(page, "068-ending");
     }
 
-    // 8. 保存草稿（dry-run / draft 同行为：只保存，绝不点发表）
+    // 8a. 存草稿兜底（所有模式都先把内容落袋）
     await dismissDialogs(page, "before-save");
     await clickMarked(page, "保存为草稿", "保存草稿");
     await sleep(3500);
@@ -824,10 +867,238 @@ async function main() {
       /已保存|保存成功/.test(document.body.innerText || "")).catch(() => false);
     ev("draft-saved", { saved });
     await stepShot(page, "07-draft");
+    if (!saved) throw new Error("草稿保存失败");
 
+    // 8b. 定时发送（2026-12-24 群发扫码保护已关；最终弹层全 JS 确定性操作）
+    if (CONFIG.mode === "schedule" || CONFIG.mode === "schedule-dry") {
+      const dlgRectViaPage = async () => await page.evaluate(() => {
+        const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
+          .find((d) => { const r = d.getBoundingClientRect();
+                         return (d.innerText || "").includes("定时发表") && r.width > 0 && r.height > 50; });
+        if (!dlg) return null;
+        const r = dlg.getBoundingClientRect();
+        return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+      }).catch(() => null);
+      const dlgClick = async (text) => {
+        // 弹层容器内找精确文本的最小可见元素 → 真实 click
+        const ok = await page.evaluate((t) => {
+          const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
+            .find((d) => (d.innerText || "").includes("定时发表") && d.getBoundingClientRect().width > 0);
+          const scope = dlg || document;
+          const cands = [];
+          scope.querySelectorAll("button, div, span, li, label").forEach((el) => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return;
+            if ((el.innerText || "").trim() !== t) return;
+            cands.push({ el, a: r.width * r.height });
+          });
+          if (!cands.length) return false;
+          cands.sort((a, b) => a.a - b.a);
+          cands[0].el.click();
+          return true;
+        }, text).catch(() => false);
+        if (!ok) return false;
+        clicks.push({ purpose: text, text, allow_submit: /发表/.test(text) });
+        ev("dlg-click", { text });
+        return true;
+      };
+      const dlgHas = async (text) => await page.evaluate((t) => {
+        const dlg = Array.from(document.querySelectorAll(".weui-desktop-dialog__wrp, .weui-desktop-dialog"))
+          .find((d) => (d.innerText || "").includes("定时发表") && d.getBoundingClientRect().width > 0);
+        return dlg ? (dlg.innerText || "").includes(t) : false;
+      }, text).catch(() => false);
+      const timerChecked = async () => await page.evaluate(() => {
+        const t = document.querySelector(".timer_setting");
+        return t && t.querySelector("input") ? t.querySelector("input").checked : false;
+      }).catch(() => false);
+
+      // 发表链：点「发表」直至最终弹层出现（弹层标志 = .timer_setting 存在）
+      let dialogOpen = false;
+      for (let round = 0; round < 4 && !dialogOpen; round++) {
+        dialogOpen = await page.evaluate(() => !!document.querySelector(".timer_setting")).catch(() => false);
+        if (dialogOpen) break;
+        if (!await dlgClick("发表")) await clickMarked(page, "发表", `发表(第${round + 1}次)`);
+        await sleep(2500);
+        // 时政/AI 声明弹窗可能插入
+        if (await page.evaluate(() => (document.body.innerText || "").includes("需对创作来源进行声明")).catch(() => false)) {
+          await dlgClick("无需声明并发表");
+          await sleep(2500);
+        }
+      }
+      if (!dialogOpen) {
+        result.ok = true;
+        result.result = "schedule-dialog-missing";
+        result.note = "4 次点发表都没等到最终弹层（可能额度已用/平台改版），已停在草稿。绝不重复发。";
+        await stepShot(page, "schedule-dialog-missing");
+        console.log("EGO_RESULT " + JSON.stringify(result));
+        await task.finish({ keep: [] });
+        return;
+      }
+      await stepShot(page, "08-publish-dialog");
+
+      // 额度检查
+      const quota = await page.evaluate(() => {
+        const t = (document.querySelector(".mass-send") || document.body).innerText || "";
+        const m = t.match(/今天还有\s*(\d+)\s*次通知次数/);
+        return m ? parseInt(m[1], 10) : null;
+      }).catch(() => null);
+      ev("quota", { left: quota });
+      if (quota === 0) {
+        result.ok = false; result.result = "quota-exhausted";
+        result.note = "今天群发额度已用完，无法定时发表。已保留草稿。";
+        await stepShot(page, "quota-zero");
+        console.log("EGO_RESULT " + JSON.stringify(result));
+        await task.finish({ keep: [] });
+        return;
+      }
+
+      // 勾「定时发表」：点 .timer_setting 行内的 switch 本体（点文字不生效，实测判例）
+      let timerOn = false;
+      for (let attempt = 0; attempt < 4 && !timerOn; attempt++) {
+        const how = await page.evaluate(() => {
+          const t = document.querySelector(".timer_setting");
+          if (!t) return "no-timer";
+          const box = t.querySelector(".weui-desktop-switch__box");
+          const cb = t.querySelector("input[type=checkbox]");
+          if (box) { box.click(); return "box"; }
+          if (cb) { cb.click(); return "cb"; }
+          return "none";
+        }).catch(() => "err");
+        await sleep(1500);
+        timerOn = await page.evaluate(() => {
+          const t = document.querySelector(".timer_setting");
+          return t && t.querySelector("input") ? t.querySelector("input").checked : false;
+        }).catch(() => false);
+        ev("timer-toggle", { attempt, how, on: timerOn });
+        if (!timerOn && attempt < 3) { await dlgClick("定时发表"); await sleep(800); }
+      }
+      if (!timerOn) {
+        await stepShot(page, "fail-timer-toggle");
+        throw Object.assign(new Error("「定时发表」开关没能打开（switch 本体重试4次）"), { step: "timer-toggle" });
+      }
+      ev("timer-switch", { on: timerOn });
+
+      // 日期：点当前选中值「今天」展开 7 天列表 → 点目标日期（今天/明天/M月D日）
+      await dlgClick("今天");
+      await sleep(1200);
+      let dayOk = false;
+      for (let dayTry = 0; dayTry < 6 && !dayOk; dayTry++) {
+        dayOk = await page.evaluate((label) => {
+          const t = document.querySelector(".timer_setting");
+          const dlg = t ? t.closest(".weui-desktop-dialog__wrp, .weui-desktop-dialog") : null;
+          const scope = dlg || document;
+          const cands = [];
+          scope.querySelectorAll("li, div, span").forEach((el) => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0 || r.height > 80) return;
+            if ((el.innerText || "").trim() !== label) return;
+            cands.push({ el, a: r.width * r.height });
+          });
+          if (!cands.length) return false;
+          cands.sort((a, b) => a.a - b.a);
+          cands[0].el.click();
+          return true;
+        }, CONFIG.schedule_day_label).catch(() => false);
+        if (dayOk) break;
+        await dlgClickScopeExpand(page);
+        await sleep(1200);
+      }
+      if (!dayOk) throw Object.assign(
+        new Error(`日期列表里找不到/选不上「${CONFIG.schedule_day_label}」`), { step: "schedule-date" });
+      ev("date-set", { label: CONFIG.schedule_day_label });
+      await sleep(800);
+      await stepShot(page, "09-date-set");
+
+      // 时间：JS 聚焦时间输入框 → 真人键盘输入（JS 改 value 会被组件忽略）
+      let timeSet = false;
+      for (let attempt = 0; attempt < 3 && !timeSet; attempt++) {
+        await page.evaluate(() => {
+          const t = document.querySelector(".timer_setting");
+          const inp = t && t.querySelector("input.weui-desktop-form__input");
+          if (inp) { inp.scrollIntoView({ block: "center" }); inp.click(); inp.focus(); }
+        }).catch(() => {});
+        await sleep(500);
+        // 受控组件：用原生 value setter + input/change 事件（React/Vue 才不会回滚）
+        await page.evaluate((hhmm) => {
+          const t = document.querySelector(".timer_setting");
+          const inp = t && t.querySelector("input.weui-desktop-form__input");
+          if (!inp) return false;
+          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+          setter.call(inp, hhmm);
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          inp.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        }, CONFIG.schedule_time).catch(() => false);
+        await sleep(600);
+        await sleep(1200);
+        timeSet = await page.evaluate((hhmm) => {
+          const t = document.querySelector(".timer_setting");
+          const inp = t && t.querySelector("input.weui-desktop-form__input");
+          return inp ? (inp.value || "").trim() === hhmm : false;
+        }, CONFIG.schedule_time).catch(() => false);
+        ev("time-set", { attempt, ok: timeSet, value: CONFIG.schedule_time });
+      }
+      if (!timeSet) {
+        await stepShot(page, "fail-time-set");
+        throw Object.assign(new Error(`时间没写进输入框（目标 ${CONFIG.schedule_time}）`), { step: "time-set" });
+      }
+      await stepShot(page, "10-timer-set");
+
+      if (CONFIG.mode === "schedule-dry") {
+        // 干跑：全部设置成功，取消保草稿，额度不动
+        await dlgClick("取消");
+        await sleep(1500);
+        result.ok = true;
+        result.result = "schedule-dry-ok";
+        result.note = `干跑：排版+定时弹层+${CONFIG.schedule_day_label} ${CONFIG.schedule_time} 全部设置成功，最后取消。`;
+        console.log("EGO_RESULT " + JSON.stringify(result));
+        await task.finish({ keep: [] });
+        return;
+      }
+
+      // 真定时发表：弹层内绿色「发表」
+      const pub = await page.evaluate(() => {
+        const t = document.querySelector(".timer_setting");
+        let scope = t;
+        for (let i = 0; i < 8 && scope; i++) {
+          if ((scope.innerText || "").includes("取消")) break;
+          scope = scope.parentElement;
+        }
+        const scope2 = scope || document;
+        const btns = Array.from(scope2.querySelectorAll("button")).filter((b) =>
+          (b.innerText || "").trim() === "发表" && b.getBoundingClientRect().width > 0);
+        if (!btns.length) return false;
+        btns[0].click();
+        return true;
+      }).catch(() => false);
+      ev("publish-click", { ok: pub });
+      await sleep(3000);
+      const conf = await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll("button")).filter((b) =>
+          /^(确认发表|确认|确定)$/.test((b.innerText || "").trim()) && b.getBoundingClientRect().width > 0);
+        if (!btns.length) return false;
+        btns[0].click();
+        return true;
+      }).catch(() => false);
+      if (conf) { await sleep(3000); ev("confirm-clicked", {}); }
+      await stepShot(page, "11-scheduled");
+
+      const verifyText = await page.evaluate(() =>
+        (document.body.innerText || "").slice(0, 3000)).catch(() => "");
+      const okPub = /定时发表成功|发表成功|已定时|定时内容将在/.test(verifyText);
+      result.verify = { toast_ok: okPub };
+      result.ok = okPub;
+      result.result = okPub ? "scheduled" : "scheduled-unverified";
+      result.note = okPub ? "定时发表成功" : "已点发表但未捕获成功提示，请到内容管理核对（绝不重复发）";
+      console.log("EGO_RESULT " + JSON.stringify(result));
+      await task.finish({ keep: [] });
+      return;
+    }
+
+    
     result.ok = saved && !!filled.title;
     result.result = saved ? "draft-ok" : "draft-unverified";
-    result.note = "文章草稿已保存（纯文字+原创声明+合集长期主义+创作来源+原文链接+文末小程序卡片+结尾文字，无公众号名片），未点任何发表按钮";
+    result.note = "文章草稿已保存（排版正文+原创声明+合集长期主义+创作来源+原文链接+文末小程序卡片+结尾文字），未点任何发表按钮";
     console.log("EGO_RESULT " + JSON.stringify(result));
     await task.finish({ keep: [] });
   } catch (e) {

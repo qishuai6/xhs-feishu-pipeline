@@ -201,12 +201,15 @@ def main():
             "--title", title,
             "--digest", body.strip()[:120],
             "--body", body,
+            "--body-md", str(note_dir / "long.md"),
         ]
         if args.dry_run:
             cmdp.append("--dry-run")
-        print("\n▶ 公众号文章（纯文字正文+横版封面，填好+保存草稿）…")
         if args.schedule:
-            print("  ℹ️ 文章模式：填好+存草稿；发表/定时到草稿箱手动操作")
+            cmdp += ["--schedule", schedule_time]
+        print("\n▶ 公众号文章（简洁排版正文+横版封面，填好+存草稿/定时发表）…")
+        if args.schedule and not args.dry_run:
+            print(f"  ⏰ 定时发表：{schedule_time}（群发扫码验证已关，自动发表）")
         rp = subprocess.run(cmdp, text=True)
         if rp.returncode != 0:
             sys.exit("✗ 公众号文章失败，看上面的报错和 publish/logs/ 里的截图")
