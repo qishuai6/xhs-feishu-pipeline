@@ -1162,12 +1162,35 @@ async function main() {
       const verifyText = await page.evaluate(() =>
         (document.body.innerText || "").slice(0, 3000)).catch(() => "");
       const toastOk = /定时发表成功|已定时|定时内容将在|发表成功/.test(verifyText);
-      result.verify = { api_ok: apiOk, api: apiCheck, toast_ok: toastOk };
-      result.ok = apiOk || toastOk;
+
+      // 兜底核验（2026-12-24）：list_ex API 拿不到 is_timer 时，回首页「定时发表」列表核对标题+时间
+      let homeOk = false;
+      if (!apiOk && !toastOk) {
+        try {
+          await page.goto("https://mp.weixin.qq.com", { timeout: 30000 });
+          await sleep(2500);
+          await page.evaluate(() => {
+            const els = Array.from(document.querySelectorAll("a, span, div, button")).filter((e) => (e.innerText || "").trim() === "显示全部" && e.getBoundingClientRect().width > 0);
+            if (els.length) els[els.length - 1].click();
+          }).catch(() => {});
+          await sleep(1500);
+          const seg = await page.evaluate(() => {
+            const t = (document.body.innerText || "").replace(/\n+/g, " | ");
+            const i = t.indexOf("定时发表"), j = t.indexOf("近期发表");
+            return i >= 0 ? t.slice(i, j > i ? j : i + 4000) : "";
+          }).catch(() => "");
+          homeOk = !!seg && seg.includes((CONFIG.title || "").slice(0, 12)) && seg.includes(CONFIG.schedule_time);
+          ev("home-sched-verify", { ok: homeOk });
+        } catch (e) { ev("home-sched-verify-err", { e: String(e).slice(0, 80) }); }
+      }
+      result.verify = { api_ok: apiOk, api: apiCheck, toast_ok: toastOk, home_ok: homeOk };
+      result.ok = apiOk || toastOk || homeOk;
       result.result = result.ok ? "scheduled" : "scheduled-unverified";
       result.note = apiOk
         ? `定时发表成功（API 核验 is_timer=1，timer=${apiCheck.hit.timer_time}）`
-        : toastOk ? "定时发表成功（页面提示）" : "已确认发表但未核验到 is_timer，请到发表记录核对（绝不重复发）";
+        : toastOk ? "定时发表成功（页面提示）"
+        : homeOk ? `定时发表成功（首页定时发表列表核对到标题+${CONFIG.schedule_time}）`
+        : "已确认发表但未核验到 is_timer，请到发表记录核对（绝不重复发）";
       console.log("EGO_RESULT " + JSON.stringify(result));
       await task.finish({ keep: [] });
       return;
